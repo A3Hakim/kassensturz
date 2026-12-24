@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Kassensturz</title>
+<meta name="description" content="Tagesbudget, Wochenendbudget, Fixkosten und Sparpläne">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#e6eee4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1712" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="symbole/symbol.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="symbole/symbol-180.png">
+<meta name="apple-mobile-web-app-title" content="Kassensturz">
+<link rel="preload" href="schrift/besley.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="sprung" href="#inhalt">Zum Inhalt</a>
+<nav id="leiste" aria-label="Hauptmenü"></nav>
+<main id="inhalt" tabindex="-1"><p class="lade">Kassensturz wird geöffnet …</p></main>
+<dialog id="blatt" aria-labelledby="blatt-titel"></dialog>
+<div id="hinweis" role="status" aria-live="polite"></div>
+<noscript>Kassensturz braucht JavaScript.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

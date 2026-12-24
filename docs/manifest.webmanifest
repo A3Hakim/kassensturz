@@ -1,0 +1,22 @@
+{
+  "id": "./",
+  "name": "Kassensturz",
+  "short_name": "Kassensturz",
+  "description": "Tagesbudget, Wochenendbudget, Fixkosten und Sparpläne",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e6eee4",
+  "theme_color": "#1c6e4c",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "symbole/symbol.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "symbole/symbol-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "symbole/symbol-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "symbole/symbol-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Ausgabe eintragen", "url": "./#neu", "icons": [{ "src": "symbole/symbol-192.png", "sizes": "192x192" }] }
+  ]
+}

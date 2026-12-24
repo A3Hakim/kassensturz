@@ -1,0 +1,424 @@
+// Rechenkern von Kassensturz: reine Funktionen ohne Oberfläche und Speicher.
+//
+// Alle Beträge sind ganze Cent. Datensätze (Sätze) tragen t = Typ:
+//   b  Buchung     betrag mit Vorzeichen = Wirkung auf das verfügbare Geld
+//   r  Regel       monatliche Einnahme oder Ausgabe
+//   p  Sparplan
+//   z  Sparziel    ab einem Monat (id "z:2027-01")
+//   e  Einstellung (id "e:name", wert)
+// Dazu u = Zeitstempel der Änderung, m = 1 von Hand / 0 automatisch, del = gelöscht.
+// frei = zurückgenommen: Der Satz gilt, als hätte es ihn nie gegeben. Ein Termin seiner Regel
+// lebt dadurch wieder auf, während del allein bedeutet "fällt diesmal aus".
+
+import {
+  abstand, aufBankarbeitstag, heuteLokal, imMonat, monatNr, monatPlus, monatsende, monatVon, plusTage, wochentag,
+} from './datum.js';
+
+export const VORGABEN = {
+  start: null,                       // { betrag, datum }
+  puffer: 0,
+  wochenendfaktor: 2,                // ein Wochenendtag zählt so viel wie n Werktage
+  wochenendtage: [6, 0],
+  glaetten: false,                   // true: Geld über den nächsten Eingang hinaus gleichmäßig verteilen
+  restplan: null,                    // { plan, ab } – Rest des Sparziels am Monatsende einzahlen
+};
+
+export const lebt = s => s && !s.del;
+export const buchungsId = (monat, rest) => `b_${monat.replace('-', '')}_${rest}`;
+
+export function ordne(saetze) {
+  const o = { alle: new Map(), regeln: [], plaene: [], buchungen: [], ziele: [], einst: { ...VORGABEN }, frei: new Map() };
+  for (const s of saetze.values ? saetze.values() : saetze) {
+    if (s.frei) { o.frei.set(s.id, s.u); continue; }
+    o.alle.set(s.id, s);
+    if (s.del) continue;
+    if (s.t === 'b') o.buchungen.push(s);
+    else if (s.t === 'r') o.regeln.push(s);
+    else if (s.t === 'p') o.plaene.push(s);
+    else if (s.t === 'z') o.ziele.push(s);
+    else if (s.t === 'e') o.einst[s.id.slice(2)] = s.wert;
+  }
+  o.ziele.sort((a, b) => (a.id < b.id ? -1 : 1));
+  return o;
+}
+
+// ---------- Regelmäßige Termine ----------
+
+export function terminImMonat(regel, monat) {
+  const schritt = regel.intervall || 1;
+  if (schritt > 1) {
+    const anker = monatNr(regel.startMonat || monatVon(regel.ab));
+    if ((((monatNr(monat) - anker) % schritt) + schritt) % schritt) return null;
+  }
+  const datum = aufBankarbeitstag(imMonat(monat, regel.tag), regel.wochenende);
+  if (datum < regel.ab || (regel.bis && datum > regel.bis)) return null;
+  return datum;
+}
+
+export function termine(regel, von, bis) {
+  const liste = [];
+  const ende = monatPlus(monatVon(bis), 1); // "vorheriger Bankarbeitstag" kann in den Vormonat rutschen
+  for (let m = monatPlus(monatVon(von < regel.ab ? regel.ab : von), -1); m <= ende; m = monatPlus(m, 1)) {
+    const datum = terminImMonat(regel, m);
+    if (datum && datum >= von && datum <= bis) liste.push({ monat: m, datum });
+  }
+  return liste;
+}
+
+const vorzeichen = art => (art === 'ein' ? 1 : -1);
+
+// ---------- Sparen ----------
+
+const planAlsRegel = p => ({
+  tag: p.tag || 1, wochenende: 'genau', ab: p.ab, bis: p.modus === 'ziel' ? p.bis : undefined,
+});
+const planHatTermine = p => p.modus === 'ziel' || p.modus === 'rate';
+
+export function planRate(plan, topf, datum) {
+  const fehlt = plan.ziel ? plan.ziel - topf : Infinity;
+  if (fehlt <= 0) return 0;
+  if (plan.modus === 'rate') return Math.min(plan.rate || 0, fehlt);
+  if (plan.modus === 'ziel') {
+    if (!plan.ziel || !plan.bis) return 0;
+    const n = termine(planAlsRegel(plan), datum, plan.bis).length;
+    return n ? Math.ceil(fehlt / n) : 0;
+  }
+  return 0;
+}
+
+export function toepfe(o, bis) {
+  const t = new Map(o.plaene.map(p => [p.id, p.start || 0]));
+  for (const b of o.buchungen)
+    if (b.plan && t.has(b.plan) && !b.offen && b.datum <= bis) t.set(b.plan, t.get(b.plan) - b.betrag);
+  return t;
+}
+
+export function sparzielFuer(o, monat) {
+  let ziel = 0;
+  for (const z of o.ziele) if (z.id.slice(2) <= monat) ziel = z.betrag;
+  return ziel;
+}
+
+// Was einem Monat zum Sparziel fehlt. Eine Entnahme erhöht den Rest nie über das Ziel hinaus.
+export const zielrest = (ziel, gespart) => Math.max(0, ziel - Math.max(0, gespart));
+
+// Startbeträge und Ausgaben direkt aus dem Topf (zweck) zählen nicht zur Monatsleistung.
+export function gespartIm(o, monat, bis = monatsende(monat)) {
+  let summe = 0;
+  for (const b of o.buchungen)
+    if (b.plan && !b.startbetrag && !b.zweck && !b.offen && monatVon(b.datum) === monat && b.datum <= bis) summe -= b.betrag;
+  return summe;
+}
+
+// ---------- Fällige Buchungen automatisch anlegen ----------
+// Kennungen sind aus Regel und Monat gebildet. Legen zwei Geräte dieselbe Buchung
+// an, entsteht deshalb nie eine doppelte.
+
+export function faelligeSaetze(saetze, heute) {
+  const o = ordne(saetze);
+  const neu = [];
+  const lege = s => {
+    // Über einen zurückgenommenen Satz hinweg: muss ihn auf allen Geräten schlagen
+    if (o.frei.has(s.id)) s = { ...s, m: 1, u: Math.max(s.u, o.frei.get(s.id) + 1) };
+    neu.push(s);
+    const alt = o.buchungen.findIndex(b => b.id === s.id);
+    if (alt >= 0) o.buchungen.splice(alt, 1);
+    o.alle.set(s.id, s);
+    if (!s.del) o.buchungen.push(s);
+  };
+
+  for (const r of o.regeln) {
+    if (!r.auto) continue;
+    for (const { monat, datum } of termine(r, r.ab, heute)) {
+      const id = buchungsId(monat, r.id);
+      if (o.alle.has(id)) continue;
+      lege({ id, t: 'b', art: r.art, betrag: vorzeichen(r.art) * r.betrag, datum, text: r.name, kat: r.kat, regel: r.id, u: r.u, m: 0 });
+    }
+  }
+
+  // Ein Gerät ohne Netz kann noch buchen, obwohl die Regel woanders schon gelöscht war.
+  for (const b of [...o.buchungen]) {
+    const quelle = !b.m && o.alle.get(b.regel || b.plan);
+    if (quelle?.del && b.datum > heuteLokal(new Date(quelle.u))) lege({ id: b.id, t: 'b', del: true, u: Math.max(quelle.u, b.u + 1), m: 0 });
+  }
+
+  // Prozentpläne: Anteil jeder eingegangenen regelmäßigen Einnahme
+  const prozent = o.plaene.filter(p => p.modus === 'prozent' && p.prozent > 0);
+  if (prozent.length) {
+    const eingaenge = o.buchungen
+      .filter(b => b.art === 'ein' && b.regel && !b.offen && b.datum <= heute)
+      .sort((a, b) => (a.datum < b.datum ? -1 : 1));
+    for (const b of eingaenge) for (const p of prozent) {
+      if (b.datum < p.ab) continue;
+      const id = `${b.id}_${p.id}`;
+      const alt = o.alle.get(id);
+      if (alt && (alt.m || alt.del)) continue;
+      const topf = toepfe(o, heute).get(p.id) + (alt ? alt.betrag : 0);
+      const anteil = Math.min(Math.round((b.betrag * p.prozent) / 100), p.ziel ? Math.max(0, p.ziel - topf) : Infinity);
+      if (alt && alt.betrag === -anteil && alt.datum === b.datum) continue;
+      if (alt && alt.u >= b.u) continue; // nur nachziehen, wenn der Eingang später geändert wurde
+      lege({ id, t: 'b', art: 'spar', betrag: -anteil, datum: b.datum, text: p.name, plan: p.id, quelle: b.id, u: Math.max(b.u, p.u), m: 0, ...(anteil ? {} : { del: true }) });
+    }
+  }
+  for (const b of [...o.buchungen]) {
+    if (!b.quelle || b.m) continue;
+    const q = o.alle.get(b.quelle);
+    if (q && (q.del || q.offen)) lege({ id: b.id, t: 'b', del: true, u: Math.max(q.u, b.u + 1), m: 0 });
+  }
+
+  // Sparpläne mit fester oder berechneter Rate, zeitlich geordnet
+  const faellig = [];
+  for (const p of o.plaene) if (planHatTermine(p))
+    for (const t of termine(planAlsRegel(p), p.ab, heute))
+      if (!o.alle.has(buchungsId(t.monat, p.id))) faellig.push({ p, ...t });
+  faellig.sort((a, b) => (a.datum < b.datum ? -1 : 1));
+  for (const { p, monat, datum } of faellig) {
+    const rate = planRate(p, toepfe(o, datum).get(p.id), datum);
+    const id = buchungsId(monat, p.id);
+    lege(rate > 0
+      ? { id, t: 'b', art: 'spar', betrag: -rate, datum, text: p.name, plan: p.id, u: p.u, m: 0 }
+      : { id, t: 'b', del: true, u: p.u, m: 0 });
+  }
+
+  // Rest des Sparziels am letzten Tag des Monats
+  const rp = o.einst.restplan;
+  const plan = rp && o.plaene.find(p => p.id === rp.plan);
+  if (plan) for (let m = rp.ab; monatsende(m) <= heute; m = monatPlus(m, 1)) {
+    const id = buchungsId(m, 'zielrest');
+    if (o.alle.has(id)) continue;
+    const rest = zielrest(sparzielFuer(o, m), gespartIm(o, m));
+    const u = Math.max(plan.u, o.alle.get('e:restplan')?.u || 0);
+    lege(rest
+      ? { id, t: 'b', art: 'spar', betrag: -rest, datum: monatsende(m), text: 'Rest vom Sparziel', plan: plan.id, u, m: 0 }
+      : { id, t: 'b', del: true, u, m: 0 });
+  }
+  return neu;
+}
+
+// ---------- Offene Bestätigungen und kommende Ereignisse ----------
+
+export function offenePosten(o, heute) {
+  const liste = [];
+  for (const r of o.regeln) {
+    if (r.auto) continue;
+    for (const { monat, datum } of termine(r, r.ab, heute)) {
+      const id = buchungsId(monat, r.id);
+      if (o.alle.has(id)) continue;
+      liste.push({ id, regel: r.id, art: r.art, name: r.name, kat: r.kat, datum, betrag: r.betrag,
+        ueberfaellig: plusTage(datum, r.verspaetung || 0) < heute });
+    }
+  }
+  for (const b of o.buchungen)
+    if (b.offen && b.datum <= heute)
+      liste.push({ id: b.id, regel: b.regel, art: b.art, name: b.text, kat: b.kat, datum: b.datum, betrag: Math.abs(b.betrag), ueberfaellig: b.datum < heute });
+  return liste.sort((a, b) => (a.datum < b.datum ? -1 : 1));
+}
+
+export function kommendes(o, heute, bis) {
+  const ev = [];
+  for (const r of o.regeln) for (const { monat, datum } of termine(r, r.ab, bis)) {
+    const id = buchungsId(monat, r.id);
+    if (o.alle.has(id)) continue;
+    const eintrag = { id, art: r.art, name: r.name, kat: r.kat, regel: r.id, fruehestens: datum, betrag: vorzeichen(r.art) * r.betrag };
+    if (r.art === 'ein') {
+      // Vorsichtig gerechnet: spätester Tag. Überfällige Eingänge zählen erst, wenn sie bestätigt sind.
+      const spaet = r.auto ? datum : plusTage(datum, r.verspaetung || 0);
+      if (spaet > heute && spaet <= bis) ev.push({ ...eintrag, datum: spaet });
+    } else ev.push({ ...eintrag, datum: datum < heute ? heute : datum });
+  }
+  for (const b of o.buchungen) {
+    if (b.datum > bis) continue;
+    const basis = { id: b.id, art: b.art, name: b.text, kat: b.kat, regel: b.regel, plan: b.plan, betrag: b.betrag, fruehestens: b.datum, einzeln: true };
+    if (b.datum > heute) ev.push({ ...basis, datum: b.datum });
+    else if (b.offen && b.art !== 'ein') ev.push({ ...basis, datum: heute });
+  }
+
+  // Sparraten der Reihe nach, damit Zielbeträge und dynamische Raten stimmen
+  const topf = toepfe(o, heute);
+  for (const e of ev) if (e.plan && topf.has(e.plan)) topf.set(e.plan, topf.get(e.plan) - e.betrag);
+  const raten = [];
+  for (const p of o.plaene) {
+    if (planHatTermine(p)) for (const t of termine(planAlsRegel(p), p.ab, bis)) {
+      const id = buchungsId(t.monat, p.id);
+      if (!o.alle.has(id) && t.datum > heute) raten.push({ id, p, datum: t.datum });
+    }
+    if (p.modus === 'prozent' && p.prozent > 0) for (const e of ev)
+      if (e.art === 'ein' && e.regel && e.datum >= p.ab && !o.alle.has(`${e.id}_${p.id}`))
+        raten.push({ id: `${e.id}_${p.id}`, p, datum: e.datum, von: e.betrag });
+  }
+  raten.sort((a, b) => (a.datum < b.datum ? -1 : 1));
+  for (const { id, p, datum, von } of raten) {
+    const bisher = topf.get(p.id);
+    const rate = von === undefined ? planRate(p, bisher, datum)
+      : Math.min(Math.round((von * p.prozent) / 100), p.ziel ? Math.max(0, p.ziel - bisher) : Infinity);
+    if (rate <= 0) continue;
+    topf.set(p.id, bisher + rate);
+    ev.push({ id, art: 'spar', name: p.name, plan: p.id, datum, fruehestens: datum, betrag: -rate });
+  }
+
+  // Was am Monatsende noch zum Sparziel fehlt, bleibt schon vorher zurückgelegt
+  for (let m = monatVon(heute); monatsende(m) <= bis; m = monatPlus(m, 1)) {
+    const ziel = sparzielFuer(o, m);
+    if (!ziel || o.alle.has(buchungsId(m, 'zielrest'))) continue;
+    let gespart = gespartIm(o, m, heute);
+    for (const e of ev) if (e.plan && monatVon(e.datum) === m) gespart -= e.betrag;
+    const rest = zielrest(ziel, gespart);
+    if (rest) ev.push({ id: `ziel_${m}`, art: 'zielrest', name: 'Rest vom Sparziel', datum: monatsende(m), fruehestens: monatsende(m), betrag: -rest });
+  }
+  return ev.sort((a, b) => (a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : b.betrag - a.betrag));
+}
+
+// ---------- Lage: Tagesbudget, Wochenenden, Vorausrechnung ----------
+
+export function saldoAm(o, tag) {
+  const start = o.einst.start;
+  if (!start) return 0;
+  let summe = start.betrag;
+  for (const b of o.buchungen)
+    if (!b.offen && b.datum <= tag && b.datum >= start.datum) summe += b.betrag;
+  return summe;
+}
+
+const sichtweite = d => plusTage(imMonat(monatPlus(monatVon(d), 1), +d.slice(8)), 5);
+
+export function lage(saetze, heute, tageVoraus = 35) {
+  const o = ordne(saetze);
+  const { puffer, wochenendfaktor, wochenendtage, glaetten } = o.einst;
+  const istWe = d => wochenendtage.includes(wochentag(d));
+  const gewicht = d => (istWe(d) ? wochenendfaktor : 1);
+  const ende = plusTage(heute, tageVoraus);
+  // Weit genug schauen, um auch seltene Eingänge (etwa vierteljährliche) zu finden
+  let weit = plusTage(sichtweite(ende), 1);
+  const spaeter = [...o.regeln.filter(r => r.art === 'ein').map(r => termine(r, plusTage(ende, 1), plusTage(ende, 400)).find(t => !o.alle.has(buchungsId(t.monat, r.id))))
+    .filter(Boolean).map(t => plusTage(t.datum, 15)), ...o.buchungen.filter(b => b.art === 'ein' && b.datum > ende).map(b => b.datum)].sort()[0];
+  if (spaeter > weit) weit = spaeter;
+  const ev = kommendes(o, heute, weit);
+  const saldo = saldoAm(o, heute);
+  const topf = toepfe(o, heute);
+  const aufGiro = o.plaene.reduce((s, p) => s + (p.aufGiro ? topf.get(p.id) : 0), 0);
+
+  // Alltagsausgaben von heute gehen vom Tagesbudget ab, nicht vom Rest der Zeit.
+  let alltagHeute = 0;
+  for (const b of o.buchungen) if (b.alltag && !b.offen && b.datum === heute) alltagHeute -= b.betrag;
+
+  // Wie viel pro (Werk-)Tag geht, wenn am Morgen von `tag` das Geld `basis` da ist?
+  function satzAb(tag, basis) {
+    const grenzen = [...new Set(ev.filter(e => e.art === 'ein' && e.datum > tag).map(e => e.datum))].filter((d, i) => !i || d <= sichtweite(tag));
+    const ohneEingang = !grenzen.length;
+    if (ohneEingang) grenzen.push(plusTage(tag, 30));
+    const punkte = grenzen.map(bis => {
+      let frei = basis - puffer, tage = 0, w = 0;
+      for (const e of ev) if (e.datum >= tag && e.datum < bis) frei += e.betrag;
+      for (let d = tag; d < bis; d = plusTage(d, 1)) { tage++; w += gewicht(d); }
+      return { bis, frei, tage, w, satz: frei / w };
+    });
+    const engster = punkte.reduce((a, b) => (b.satz < a.satz ? b : a));
+    const gewaehlt = glaetten ? engster : punkte[0];
+    return { punkte, ohneEingang, naechster: punkte[0], engster, gewaehlt, satz: Math.max(0, gewaehlt.satz) };
+  }
+
+  const morgens = saldo + alltagHeute;
+  const start = satzAb(heute, morgens);
+  const tage = [];
+  let basis = morgens, satz = start, danach = null;
+  for (let d = heute; d <= ende; d = plusTage(d, 1)) {
+    const heutige = ev.filter(e => e.datum === d);
+    if (d > heute && heutige.some(e => e.art === 'ein')) satz = satzAb(d, basis);
+    if (d === start.naechster.bis && !start.ohneEingang) danach = { ab: d, satzWerktag: Math.floor(satz.satz + 1e-6) };
+    const budget = Math.floor(satz.satz * gewicht(d) + 1e-6);
+    const verbrauch = d === heute ? Math.max(budget, alltagHeute) : budget;
+    basis += heutige.reduce((s, e) => s + e.betrag, 0) - verbrauch;
+    tage.push({ datum: d, wochenende: istWe(d), budget, ereignisse: heutige, saldoAbend: basis,
+      vorEingang: d < start.naechster.bis, rest: d === heute ? budget - alltagHeute : budget });
+    if (d === heute && alltagHeute > budget) satz = satzAb(plusTage(d, 1), basis); // überzogen: ab morgen neu verteilen
+  }
+
+  const wochenenden = [];
+  for (const t of tage) {
+    if (!t.wochenende) continue;
+    const letztes = wochenenden.at(-1);
+    if (letztes && plusTage(letztes.bis, 1) === t.datum) {
+      letztes.bis = t.datum; letztes.budget += t.rest; letztes.saldoAbend = t.saldoAbend; letztes.tage++;
+    } else wochenenden.push({ von: t.datum, bis: t.datum, budget: t.rest, saldoAbend: t.saldoAbend, tage: 1, laufend: t.datum === heute, vorEingang: t.vorEingang });
+  }
+
+  const n = start.naechster;
+  const bisDahin = ev.filter(e => e.datum < n.bis);
+  const summe = f => bisDahin.filter(f).reduce((s, e) => s + e.betrag, 0);
+  const verteilt = Math.max(0, start.gewaehlt.satz) * n.w;
+  let werktage = 0, wetage = 0;
+  for (let d = heute; d < n.bis; d = plusTage(d, 1)) istWe(d) ? wetage++ : werktage++;
+  const knapp = start.punkte.filter(p => p.frei < 0).sort((a, b) => a.frei - b.frei)[0];
+
+  return {
+    o, heute, saldo, bankstand: saldo + aufGiro, aufGiro, topf,
+    offen: offenePosten(o, heute),
+    ereignisse: ev,
+    naechsterEingang: start.ohneEingang ? null : {
+      datum: n.bis, tage: abstand(heute, n.bis), posten: ev.filter(e => e.art === 'ein' && e.datum === n.bis),
+      betrag: ev.filter(e => e.art === 'ein' && e.datum === n.bis).reduce((s, e) => s + e.betrag, 0),
+    },
+    rechnungBis: n.bis,
+    heuteBudget: tage[0].budget, heuteAusgegeben: alltagHeute, heuteRest: tage[0].rest,
+    satzWerktag: Math.floor(start.satz + 1e-6), satzWochenende: Math.floor(start.satz * wochenendfaktor + 1e-6),
+    tage, wochenenden, danach, glaetten,
+    fehlbetrag: knapp ? { betrag: -knapp.frei, bis: knapp.bis, spaeter: knapp !== n } : null,
+    rechnung: {
+      verfuegbar: saldo, heuteZurueck: alltagHeute,
+      fest: summe(e => e.art === 'aus' && e.regel), geplant: summe(e => e.art === 'aus' && !e.regel),
+      sparen: summe(e => e.art === 'spar' || e.art === 'zielrest'),
+      puffer: -puffer,
+      spaeter: n.frei > 0 ? -Math.max(0, Math.round(n.frei - verteilt)) : 0,
+      spaeterBis: start.gewaehlt.bis,
+      frei: n.frei, werktage, wetage, posten: bisDahin,
+    },
+  };
+}
+
+// ---------- Auswertungen ----------
+
+export function monatsbild(o, monat, heute) {
+  const liste = o.buchungen.filter(b => monatVon(b.datum) === monat)
+    .sort((a, b) => (a.datum !== b.datum ? (a.datum < b.datum ? 1 : -1) : b.u - a.u || (a.id < b.id ? 1 : -1)));
+  let ein = 0, aus = 0;
+  const kat = new Map();
+  for (const b of liste) {
+    if (b.offen || b.datum > heute) continue;
+    if (b.art === 'ein') ein += b.betrag;
+    if (b.art === 'aus') { aus -= b.betrag; kat.set(b.kat || 'Sonstiges', (kat.get(b.kat || 'Sonstiges') || 0) - b.betrag); }
+  }
+  return { liste, ein, aus, gespart: gespartIm(o, monat, heute), kategorien: [...kat].map(([name, betrag]) => ({ name, betrag })).sort((a, b) => b.betrag - a.betrag) };
+}
+
+export function planBild(o, plan, heute) {
+  const topf = toepfe(o, heute).get(plan.id) || 0;
+  const bild = { topf, anteil: plan.ziel ? Math.min(1, Math.max(0, topf / plan.ziel)) : null, erreicht: !!plan.ziel && topf >= plan.ziel };
+  if (planHatTermine(plan) && !bild.erreicht) {
+    let t = topf;
+    for (const { monat, datum } of termine(planAlsRegel(plan), plusTage(heute, 1), plusTage(heute, 366 * 15))) {
+      if (o.alle.has(buchungsId(monat, plan.id))) continue;
+      const rate = planRate(plan, t, datum);
+      if (!rate) break;
+      if (!bild.naechste) bild.naechste = { datum, betrag: rate };
+      t += rate;
+      if (plan.ziel && t >= plan.ziel) { bild.fertig = datum; break; }
+      if (!plan.ziel) break;
+    }
+  }
+  return bild;
+}
+
+export const monatsschnitt = regeln =>
+  regeln.reduce((s, r) => s + vorzeichen(r.art) * r.betrag / (r.intervall || 1), 0);
+
+// ---------- Zusammenführen beim Abgleich ----------
+// Von Hand geändert schlägt automatisch angelegt, sonst gewinnt die neuere Änderung.
+
+export function gewinnt(a, b) {
+  if (!b) return true;
+  if ((a.m || 0) !== (b.m || 0)) return (a.m || 0) > (b.m || 0);
+  if (a.u !== b.u) return a.u > b.u;
+  return JSON.stringify(a) > JSON.stringify(b);
+}
+
+export const fachVon = id => (/^b_\d{6}_/.test(id) ? `b-${id.slice(2, 6)}-${id.slice(6, 8)}` : 'stamm');
