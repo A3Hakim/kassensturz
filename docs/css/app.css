@@ -167,6 +167,8 @@ main { padding: max(1rem, env(safe-area-inset-top)) 1rem calc(var(--unten) + 1.5
 .tagesleiste .saeule { align-self: end; width: 1.35rem; border-radius: 4px 4px 0 0; background: var(--gruen); min-height: 2px; }
 .tagesleiste .we .saeule { background: var(--we); }
 .tagesleiste .minus .saeule { background: var(--rot); }
+.tagesleiste .pause .saeule { position: relative; }
+.tagesleiste .pause .saeule::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1.35rem; border: 1.5px dashed var(--we); border-bottom: 0; border-radius: 4px 4px 0 0; }
 .tagesleiste .danach .saeule { opacity: .38; }
 .tagesleiste .zeichen { border-top: 1px solid var(--linie-stark); width: 100%; font-size: .7rem; line-height: 1rem; color: var(--tinte); text-align: center; }
 .tagesleiste b { font-weight: 600; color: var(--tinte); font-variant-numeric: tabular-nums; }
@@ -176,6 +178,7 @@ main { padding: max(1rem, env(safe-area-inset-top)) 1rem calc(var(--unten) + 1.5
 .legende span { display: inline-flex; align-items: center; gap: .35rem; }
 .legende i { width: .7rem; height: .7rem; border-radius: 3px; background: var(--gruen); }
 .legende i.we { background: var(--we); }
+.legende i.pause { background: none; border: 1.5px dashed var(--we); }
 .tagdetail { border-top: 1px solid var(--linie); margin-top: .8rem; padding-top: .8rem; min-height: 5.2rem; }
 .tagdetail dl { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; margin: .3rem 0 0; }
 .tagdetail dl div { display: flex; gap: .4rem; } .tagdetail dd { margin: 0; font-weight: 600; } .tagdetail dt { color: var(--tinte-2); }

@@ -335,6 +335,7 @@ export function budget(z) {
     titel: 'Tages- und Wochenendbudget',
     inhalt: html`<div class="zwei">${feld('Höchstens pro Werktag', geldfeld('hoechstW', e.hoechst?.werktag, '', 'ohne Grenze'))}${feld('Höchstens pro Wochenendtag', geldfeld('hoechstWe', e.hoechst?.wochenende, '', 'wie Werktag'))}</div>
       <p class="leise klein" id="vorschau" style="margin-top:.4rem" aria-live="polite"></p>
+      ${feld('Wochenendgeld pausieren unter', geldfeld('schwelle', e.schwelle, '', 'nie pausieren'), 'Liegt das Budget pro Werktag darunter, bekommt das nächste Wochenende nichts. Reicht das nicht, setzt auch das Wochenende danach aus, bis das Tagesbudget wieder stimmt.')}
       ${feld('Sicherheitspuffer', geldfeld('puffer', e.puffer), 'Bleibt immer übrig.')}
       ${gruppe('Das ist Wochenende', html`<div class="wahl reihe">${[[5, 'Freitag'], [6, 'Samstag'], [0, 'Sonntag']].map(([w, t]) => html`<label><input type="checkbox" name="tage" value="${w}" ${e.wochenendtage.includes(w) ? 'checked' : ''}><span>${t}</span></label>`)}</div>`)}
       ${feld('Ein Wochenendtag bekommt', wahl('faktor', [[1, 'so viel wie ein Werktag'], ...[1.5, 2, 2.5, 3, 4].map(n => [n, `${String(n).replace('.', ',')}-mal so viel wie ein Werktag`])], e.wochenendfaktor))}
@@ -348,7 +349,9 @@ export function budget(z) {
     },
     async speichern(fd) {
       const werktag = geldAus(fd, 'hoechstW', { leer: true, null: true }), wochenende = geldAus(fd, 'hoechstWe', { leer: true, null: true });
-      return { saetze: [['hoechst', werktag || wochenende ? { werktag, wochenende } : null], ['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', fd.getAll('tage').map(Number)], ['wochenendfaktor', +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
+      const schwelle = geldAus(fd, 'schwelle', { leer: true, null: true });
+      if (werktag && schwelle > werktag) throw new Eingabefehler(`Mehr als ${geld(werktag)} pro Werktag lässt deine Obergrenze nicht zu. Wähle einen kleineren Betrag.`, 'schwelle');
+      return { saetze: [['hoechst', werktag || wochenende ? { werktag, wochenende } : null], ['schwelle', schwelle], ['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', fd.getAll('tage').map(Number)], ['wochenendfaktor', +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
         .filter(([k, w]) => JSON.stringify(e[k]) !== JSON.stringify(w)).map(([k, wert]) => ({ id: `e:${k}`, t: 'e', wert })), meldung: 'Gespeichert' };
     },
   };

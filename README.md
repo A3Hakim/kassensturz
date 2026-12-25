@@ -7,6 +7,7 @@ Persönliches Buchhaltungsprogramm für Laptop, Tablet und Handy. Eine installie
 - **Tagesbudget und Wochenendbudget**, vorausgerechnet bis zum nächsten Zahlungseingang, mit einer Vorschau über drei Monate
 - **Einkaufsbudget** pro Woche, getrennt vom Tagesgeld
 - **Obergrenze** für das Tagesgeld: Was darüber liegt, bleibt zur freien Verfügung
+- **Schwelle** für das Tagesgeld: Liegt es darunter, pausiert das Wochenendgeld, bis es wieder reicht
 - **Sparziel** pro Monat und vier Arten von **Sparplänen**
 - **Abgleich** über ein privates GitHub-Repository, Ende-zu-Ende-verschlüsselt, auch offline nutzbar
 
@@ -29,6 +30,8 @@ Persönliches Buchhaltungsprogramm für Laptop, Tablet und Handy. Eine installie
     zur freien Verfügung = frei − Tagesbudgets, soweit feste Ausgaben nach dem nächsten Eingang gedeckt bleiben
 
 Alltagsausgaben von heute gehen vom heutigen Budget ab. Wer überzieht, hat an den folgenden Tagen entsprechend weniger, wer spart, mehr. Eingänge, die du bestätigen willst, zählen erst nach der Bestätigung.
+
+Liegt das Budget pro Werktag unter der eingestellten Schwelle, bekommt das nächste Wochenende nichts und sein Geld geht an die übrigen Tage. Reicht das nicht, setzt auch das Wochenende danach aus, und so weiter, bis die Schwelle erreicht ist. Ein begonnenes Wochenende wird als Ganzes beurteilt.
 
 Das Einkaufsbudget gilt von Montag bis Sonntag und liegt ab Wochenbeginn bereit. Ein Einkauf in diesem Rahmen ändert das Tagesbudget nicht, der Rest wird am Wochenende wieder frei. Gibt es eine Obergrenze, gehen unerwartete Ausgaben und überzogene Tage zuerst vom frei verfügbaren Geld ab.
 
