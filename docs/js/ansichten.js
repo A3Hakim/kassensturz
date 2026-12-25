@@ -36,6 +36,8 @@ const mitBetrag = cent => html`<span class="betrag">${geldVz(cent)}</span>`;
 
 // ---------- Heute ----------
 
+const amLimit = (satz, grenze) => (grenze < Infinity && satz >= Math.floor(grenze) ? html`<small>deine Obergrenze</small>` : '');
+
 function heldenteil(l) {
   const ueber = l.heuteRest < 0;
   const zahl = geld(ueber ? -l.heuteRest : l.heuteRest);
@@ -45,11 +47,11 @@ function heldenteil(l) {
     <p class="marke-text">${ueber ? 'Heute über dem Budget' : 'Heute noch verfügbar'}</p>
     <p class="gross ${zahl.length > 9 ? 'lang' : ''} ${ueber ? 'rot' : ''}">${zahl}</p>
     <div class="messer ${ueber ? 'ueber' : ''}" role="img" aria-label="${geld(l.heuteAusgegeben)} von ${geld(l.heuteBudget)} ausgegeben"><i style="width:${anteil}%"></i></div>
-    <p class="leise">${geld(l.heuteAusgegeben)} von ${geld(l.heuteBudget)} ausgegeben.${ueber && morgen ? ` Morgen sind dafür ${geld(morgen.budget)} drin.` : ''}</p>
+    <p class="leise">${geld(l.heuteAusgegeben)} von ${geld(l.heuteBudget)} ausgegeben.${!ueber || !morgen ? '' : l.ausUeberschuss === -l.heuteRest ? ` Das geht vom frei verfügbaren Geld ab, morgen bleiben es ${geld(morgen.budget)}.` : ` Morgen sind dafür ${geld(morgen.budget)} drin.`}</p>
     ${!l.glaetten && l.danach && l.danach.satzWerktag < l.satzWerktag * 0.7 ? html`<p class="danach-hinweis">Nach dem Eingang am ${tagKurz(l.danach.ab)} sind es nur noch ${geld(l.danach.satzWerktag)} pro Werktag. <button type="button" class="textknopf" data-tun="glaetten">Gleichmäßig verteilen</button></p>` : ''}
     <dl class="eckdaten">
-      <div><dt>Pro Werktag</dt><dd>${geld(l.satzWerktag)}</dd></div>
-      <div><dt>Pro Wochenendtag</dt><dd>${geld(l.satzWochenende)}</dd></div>
+      <div><dt>Pro Werktag</dt><dd>${geld(l.satzWerktag)}${amLimit(l.satzWerktag, l.grenze?.werktag)}</dd></div>
+      <div><dt>Pro Wochenendtag</dt><dd>${geld(l.satzWochenende)}${amLimit(l.satzWochenende, l.grenze?.wochenende)}</dd></div>
       <div><dt>Verfügbares Geld</dt><dd>${geld(l.saldo)}${l.aufGiro ? html`<small>Auf dem Konto: ${geld(l.bankstand)}</small>` : ''}</dd></div>
       <div><dt>Nächster Eingang</dt><dd>${l.naechsterEingang
         ? html`${tagKurz(l.naechsterEingang.datum)}<small>${l.naechsterEingang.posten.map(p => p.name).join(', ')} ${geldVz(l.naechsterEingang.betrag)}, ${inTagen(l.naechsterEingang.tage)}</small>`
@@ -67,7 +69,7 @@ function meldungen(z) {
       <div class="knoepfe"><button class="knopf haupt eng" data-tun="bestaetigen" data-id="${p.id}">${p.art === 'ein' ? 'Ist da' : 'Ist bezahlt'}</button></div></div>`);
   }
   if (l.fehlbetrag) teile.push(html`<div class="meldung schlecht" role="alert"><div><strong>Bis ${tagKurz(l.fehlbetrag.bis)} fehlen ${geld(l.fehlbetrag.betrag)}</strong><br>
-    <span class="klein">${l.fehlbetrag.spaeter ? 'Der nächste Eingang reicht nicht für alles, was danach fest eingeplant ist.' : 'Feste Ausgaben, Sparraten und Puffer sind höher als dein verfügbares Geld.'}</span></div></div>`);
+    <span class="klein">${l.fehlbetrag.spaeter ? 'Der nächste Eingang reicht nicht für alles, was danach fest eingeplant ist.' : `Feste Ausgaben, ${l.einkauf ? 'Einkaufsbudget, ' : ''}Sparraten und Puffer sind höher als dein verfügbares Geld.`}</span></div></div>`);
   return teile;
 }
 
@@ -78,7 +80,7 @@ function tagesleiste(z) {
   const gewaehlt = l.tage.find(t => t.datum === z.ui.tag) || l.tage[0];
   let ersteWe = true;
   const saeulen = l.tage.map((t, i) => {
-    const w = wert(t), ein = t.ereignisse.some(e => e.art === 'ein'), ab = t.ereignisse.some(e => e.betrag < 0);
+    const w = wert(t), ein = t.ereignisse.some(e => e.art === 'ein'), ab = t.ereignisse.some(e => e.betrag < 0 && e.art !== 'einkauf');
     const zeige = i === 0 || t === gewaehlt || (t.wochenende && ersteWe && l.tage[i - 1] !== gewaehlt && l.tage[i + 1] !== gewaehlt && i > 1);
     if (zeige && t.wochenende && i > 0) ersteWe = false;
     return html`<button type="button" data-tun="tag" data-tag="${t.datum}" aria-pressed="${t === gewaehlt ? 'true' : 'false'}"
@@ -103,6 +105,21 @@ export const tagdetail = t => html`<h3>${tagLang(t.datum)}</h3>
   <dl><div><dt>${t.wochenende ? 'Wochenendbudget' : 'Tagesbudget'}</dt><dd>${geld(t.budget)}</dd></div><div><dt>Geld am Abend</dt><dd>${geld(t.saldoAbend)}</dd></div></dl>
   ${t.ereignisse.length ? html`<p class="klein leise" style="margin-top:.3rem">${t.ereignisse.map(e => `${e.name} ${geldVz(e.betrag)}`).join(' · ')}</p>` : ''}`;
 
+// Einkaufsbudget der Woche und das Geld über der Tagesgrenze
+function toepfchen(l) {
+  const e = l.einkauf, start = l.o.einst.einkauf, teile = [];
+  if (e) teile.push(html`<section class="bogen" aria-label="Einkaufsbudget"><h2>Einkauf diese Woche</h2>
+    <div class="topfzeile"><p class="topfzahl ${e.ueber ? 'rot' : ''}">${geld(e.ueber || e.rest)}</p><button class="knopf eng" data-tun="buchung-neu" data-umfang="einkauf">Eintragen</button></div>
+    ${messer(e.ausgegeben / e.betrag, `${geld(e.ausgegeben)} von ${geld(e.betrag)} ausgegeben`, e.ueber ? 'ueber' : '')}
+    <p class="klein leise">${e.ueber ? `Über dem Wochenbudget von ${geld(e.betrag)}. ${l.ueberschuss ? 'Das geht vom frei verfügbaren Geld ab.' : 'Das verteilt sich auf die Tagesbudgets bis zum nächsten Eingang.'}` : `Noch übrig von ${geld(e.betrag)}, bis ${tagKurz(e.bis)}`}</p></section>`);
+  else if (start?.betrag) teile.push(html`<section class="bogen" aria-label="Einkaufsbudget"><h2>Einkauf</h2><p class="leise">Ab ${tagKurz(start.ab)} sind ${geld(start.betrag)} pro Woche eingeplant.</p></section>`);
+  if (l.grenze) teile.push(html`<section class="bogen" aria-label="Frei verfügbares Geld"><h2>Zur freien Verfügung</h2>
+    <div class="topfzeile"><p class="topfzahl">${geld(l.ueberschuss)}</p>${l.ueberschuss ? html`<button class="knopf eng" data-tun="buchung-neu" data-umfang="unerwartet">Davon ausgeben</button>` : ''}</div>
+    <p class="klein leise">${l.ueberschuss ? `Bleibt ${l.naechsterEingang ? `bis ${tagKurz(l.rechnungBis)}` : 'in den nächsten 30 Tagen'} übrig, auch wenn du jeden Tag dein ganzes Tagesbudget ausgibst.` : 'Gerade reicht das Geld nicht über deine Tagesbudgets hinaus.'} <button type="button" class="textknopf" data-tun="budget">Grenze ändern</button></p>
+    ${!l.glaetten && l.danach?.ohneUeberschuss < l.satzWerktag * 0.7 ? html`<p class="danach-hinweis">Gibst du alles davon aus, bleiben nach dem Eingang am ${tagKurz(l.danach.ab)} nur noch ${geld(l.danach.ohneUeberschuss)} pro Werktag. <button type="button" class="textknopf" data-tun="glaetten">Dafür zurückhalten</button></p>` : ''}</section>`);
+  return teile;
+}
+
 function wochenenden(l) {
   let liste = l.wochenenden.filter(w => w.vorEingang);
   if (!liste.length) liste = l.wochenenden.slice(0, 1);
@@ -111,28 +128,38 @@ function wochenenden(l) {
       <small>${zeitraum(w)}${w.vorEingang ? '' : ', nach dem nächsten Eingang'} · danach noch ${geld(w.saldoAbend)} übrig</small></li>`)}</ul></section>`;
 }
 
+function wochenText(r) {
+  const n = r.posten.filter(e => e.art === 'einkauf').length;
+  return n > 1 ? `${n} Wochen, jeweils ab Wochenbeginn zurückgelegt` : 'für diese Woche zurückgelegt';
+}
+
 function rechnung(l) {
   const r = l.rechnung;
   const zeile = (name, cent, zusatz) => html`<li><span class="was">${name}${zusatz ? html`<small>${zusatz}</small>` : ''}</span>${mitBetrag(cent)}</li>`;
   const gruppe = f => r.posten.filter(f).map(e => e.name).filter((n, i, a) => a.indexOf(n) === i).join(', ');
   const frei = Math.max(0, r.frei + r.spaeter);
+  const verteilt = [r.werktage && `${r.werktage} ${r.werktage === 1 ? 'Werktag' : 'Werktage'} zu ${geld(l.satzWerktag)}`, r.wetage && `${r.wetage} ${r.wetage === 1 ? 'Wochenendtag' : 'Wochenendtage'} zu ${geld(l.satzWochenende)}`].filter(Boolean).join(' und ');
   return html`<section class="bogen" aria-label="Rechenweg"><div class="bogen-kopf"><h2>So wird gerechnet</h2><span class="klein leise">bis ${tagKurz(l.rechnungBis)}</span></div>
     <ul class="konto">
       <li><span class="was">Verfügbares Geld</span><span class="betrag">${geld(r.verfuegbar)}</span></li>
       ${r.heuteZurueck ? zeile('Heute schon ausgegeben', r.heuteZurueck, 'zählt zum heutigen Budget') : ''}
       ${r.fest ? zeile('Feste Ausgaben', r.fest, gruppe(e => e.art === 'aus' && e.regel)) : ''}
-      ${r.geplant ? zeile('Geplante Ausgaben', r.geplant, gruppe(e => e.art === 'aus' && !e.regel)) : ''}
+      ${r.geplant ? zeile('Geplante Ausgaben', r.geplant, gruppe(e => e.art === 'aus' && !e.regel && !e.einkauf)) : ''}
+      ${r.einkauf ? zeile('Einkaufsbudget', r.einkauf, wochenText(r)) : ''}
       ${r.sparen ? zeile('Sparen', r.sparen, gruppe(e => e.art === 'spar' || e.art === 'zielrest')) : ''}
       ${r.puffer ? zeile('Sicherheitspuffer', r.puffer) : ''}
-      ${r.spaeter ? zeile('Für die Zeit danach', r.spaeter, `damit es gleichmäßig bis ${tagKurz(r.spaeterBis)} reicht`) : ''}
+      ${r.spaeter ? zeile('Für die Zeit danach', r.spaeter, l.glaetten ? `damit es gleichmäßig bis ${tagKurz(r.spaeterBis)} reicht` : `für feste Ausgaben bis ${tagKurz(r.spaeterBis)}`) : ''}
       <li class="summe"><span class="was">Frei zum Ausgeben</span><span class="betrag"><span class="doppelt">${geld(frei)}</span></span></li>
     </ul>
-    <p class="klein leise" style="margin-top:.6rem">Verteilt auf ${r.werktage} ${r.werktage === 1 ? 'Werktag' : 'Werktage'} zu ${geld(l.satzWerktag)}${r.wetage ? ` und ${r.wetage} ${r.wetage === 1 ? 'Wochenendtag' : 'Wochenendtage'} zu ${geld(l.satzWochenende)}` : ''}.</p>
+    ${l.grenze ? html`<ul class="konto">${zeile('Tagesbudgets', r.tagesbudgets, verteilt)}
+      ${l.ausUeberschuss ? zeile('Heute darüber hinaus ausgegeben', -l.ausUeberschuss) : ''}
+      <li class="summe"><span class="was">Zur freien Verfügung</span><span class="betrag"><span class="doppelt">${geld(l.ueberschuss)}</span></span></li></ul>`
+      : html`<p class="klein leise" style="margin-top:.6rem">Verteilt auf ${verteilt}.</p>`}
   </section>`;
 }
 
 function kommt(l) {
-  const liste = l.ereignisse.filter(e => e.datum <= plusTage(l.heute, 35)).slice(0, 12);
+  const liste = l.ereignisse.filter(e => e.datum <= plusTage(l.heute, 35) && e.art !== 'einkauf').slice(0, 12);
   return html`<section class="bogen" aria-label="Kommende Zahlungen"><div class="bogen-kopf"><h2>Kommt als Nächstes</h2></div>
     ${liste.length ? html`<ul class="konto">${liste.map(e => html`<li>${e.art === 'zielrest'
       ? html`<span class="was">${e.name}<small>${tagKurz(e.datum)}</small></span>`
@@ -149,8 +176,8 @@ export function heute(z) {
     ${meldungen(z)}
     ${erste ? html`<div class="meldung gut"><div><strong>Damit das Budget stimmt, fehlen noch deine festen Beträge.</strong><br><span class="klein">Trage Einnahmen und monatliche Ausgaben mit ihrem Monatstag ein.</span></div>
       <div class="knoepfe"><button class="knopf haupt eng" data-tun="regel-neu" data-art="ein">Einnahme</button><button class="knopf eng" data-tun="regel-neu" data-art="aus">Ausgabe</button></div></div>` : ''}
-    <div class="spalten"><div>${heldenteil(l)}<div class="nur-schmal">${wochenenden(l)}</div>${tagesleiste(z)}${kommt(l)}</div>
-    <div><div class="nur-breit-block">${wochenenden(l)}</div>${rechnung(l)}</div></div>`;
+    <div class="spalten"><div>${heldenteil(l)}<div class="nur-schmal stapel">${toepfchen(l)}${wochenenden(l)}</div>${tagesleiste(z)}${kommt(l)}</div>
+    <div><div class="nur-breit-block stapel">${toepfchen(l)}${wochenenden(l)}</div>${rechnung(l)}</div></div>`;
 }
 
 // ---------- Buchungen ----------
@@ -170,7 +197,7 @@ export function buchungen(z) {
       const summe = liste.filter(y => y.datum === tag && y.art === 'aus' && !y.offen).reduce((s, y) => s + y.betrag, 0);
       zeilen.push(html`<li class="tagkopf"><span>${suche ? `${tagKurz(tag)}${tag.slice(0, 4)}` : tagLang(tag)}</span><span class="betrag">${summe ? geld(summe) : ''}</span></li>`);
     }
-    const zusatz = [artText(x), x.offen && 'noch offen', x.datum > h && 'geplant', x.art === 'aus' && !x.regel && !x.alltag && x.datum <= h && 'unerwartet', start && x.datum < start.datum && 'vor dem Startdatum, zählt nicht'].filter(Boolean).join(' · ');
+    const zusatz = [artText(x), x.offen && 'noch offen', x.datum > h && 'geplant', x.einkauf && 'Einkaufsbudget', x.art === 'aus' && !x.regel && !x.alltag && !x.einkauf && x.datum <= h && 'unerwartet', start && x.datum < start.datum && 'vor dem Startdatum, zählt nicht'].filter(Boolean).join(' · ');
     zeilen.push(html`<li class="${x.offen || x.datum > h ? 'blass' : ''}"><button class="was" data-tun="buchung" data-id="${x.id}">${x.text || artText(x)}<small>${zusatz}</small></button>${mitBetrag(x.betrag)}</li>`);
   }
   const hoch = b.kategorien[0]?.betrag || 1;
@@ -190,6 +217,7 @@ export function buchungen(z) {
 
 // ---------- Regelmäßig ----------
 
+const WOCHEN_IM_MONAT = 365.25 / 12 / 7;
 const RHYTHMUS = { 1: 'jeden Monat', 2: 'alle 2 Monate', 3: 'vierteljährlich', 6: 'halbjährlich', 12: 'jährlich' };
 
 export function regeln(z) {
@@ -208,14 +236,17 @@ export function regeln(z) {
   };
   const aktiv = o.regeln.filter(r => !r.bis || r.bis >= h);
   const ein = monatsschnitt(aktiv.filter(r => r.art === 'ein')), aus = -monatsschnitt(aktiv.filter(r => r.art === 'aus'));
-  return html`${kopf(z, 'Regelmäßig')}<div class="spalten gleich">${block('ein')}${block('aus')}</div>
-    ${aktiv.length ? html`<section class="bogen" style="margin-top:1rem;max-width:36rem"><ul class="konto"><li><span class="was">Einnahmen im Monat</span>${mitBetrag(ein)}</li><li><span class="was">Feste Ausgaben im Monat</span>${mitBetrag(-aus)}</li>
-      <li class="summe"><span class="was">Bleibt zum Leben und Sparen</span><span class="betrag"><span class="doppelt ${ein - aus < 0 ? 'rot' : ''}">${geld(ein - aus)}</span></span></li></ul></section>` : ''}`;
+  const woche = o.einst.einkauf?.betrag || 0, einkauf = Math.round(woche * WOCHEN_IM_MONAT);
+  return html`${kopf(z, 'Regelmäßig')}<div class="spalten gleich">${block('ein')}${block('aus')}
+    <section class="bogen"><div class="bogen-kopf"><h2>Einkauf pro Woche</h2><button class="knopf eng" data-tun="einkauf">${woche ? 'Ändern' : 'Festlegen'}</button></div>
+      ${woche ? html`<p class="topfzahl">${geld(woche)}</p><p class="klein leise">Montag bis Sonntag${o.einst.einkauf.ab > h ? `, ab ${tagKurz(o.einst.einkauf.ab)}` : ''}. Im Monat sind das im Schnitt ${geld(einkauf)}.</p>` : html`<p class="leise">Lege fest, wie viel du pro Woche für Lebensmittel und Haushalt brauchst. Das Geld liegt dann getrennt vom Tagesbudget bereit.</p>`}</section>
+    ${aktiv.length ? html`<section class="bogen"><ul class="konto"><li><span class="was">Einnahmen im Monat</span>${mitBetrag(ein)}</li><li><span class="was">Feste Ausgaben im Monat</span>${mitBetrag(-aus)}</li>${woche ? html`<li><span class="was">Einkauf im Monat<small>im Schnitt</small></span>${mitBetrag(-einkauf)}</li>` : ''}
+      <li class="summe"><span class="was">Bleibt zum Leben und Sparen</span><span class="betrag"><span class="doppelt ${ein - aus - einkauf < 0 ? 'rot' : ''}">${geld(ein - aus - einkauf)}</span></span></li></ul></section>` : ''}</div>`;
 }
 
 // ---------- Sparen ----------
 
-const messer = (anteil, text) => html`<div class="messer" role="img" aria-label="${text}"><i style="width:${Math.round(Math.min(1, Math.max(0, anteil)) * 1000) / 10}%"></i></div>`;
+const messer = (anteil, text, klasse = '') => html`<div class="messer ${klasse}" role="img" aria-label="${text}"><i style="width:${Math.round(Math.min(1, Math.max(0, anteil)) * 1000) / 10}%"></i></div>`;
 
 export function sparen(z) {
   const { o, heute: h, ereignisse, topf } = z.lage, m = monatVon(h);
@@ -252,7 +283,8 @@ export function sparen(z) {
 // ---------- Einstellungen ----------
 
 export function einstellungen(z) {
-  const { o, bankstand } = z.lage, e = o.einst, v = z.verbunden;
+  const { o, bankstand, grenze } = z.lage, e = o.einst, v = z.verbunden;
+  const bis = g => (g < Infinity ? geld(g) : 'ohne Grenze');
   const we = [5, 6, 0].filter(t => e.wochenendtage.includes(t)).map(t => TAGE[t]).join(', ');
   return html`${kopf(z, 'Einstellungen')}<div class="einstellungen">
     <section class="bogen"><h2>Geräte und Synchronisierung</h2>
@@ -262,7 +294,10 @@ export function einstellungen(z) {
         <div class="knoepfe"><button class="knopf haupt" data-tun="verbinden">Synchronisierung einrichten</button><button class="knopf" data-tun="koppeln">Mit vorhandenem Gerät koppeln</button></div>`}</section>
     ${z.installierbar ? html`<section class="bogen"><h2>Als App installieren</h2><p class="leise">Kassensturz bekommt ein eigenes Fenster und ein Symbol.</p><div class="knoepfe"><button class="knopf haupt" data-tun="installieren">Installieren</button></div></section>` : ''}
     <section class="bogen"><h2>Kontostand</h2><p class="leise">Laut Kassensturz liegen ${geld(bankstand)} auf dem Konto. Zeigt die Bank etwas anderes, gleiche es hier an.</p><div class="knoepfe"><button class="knopf" data-tun="kontostand">Kontostand abgleichen</button></div></section>
+    <section class="bogen"><h2>Einkaufsbudget</h2><p class="leise">${e.einkauf?.betrag ? `${geld(e.einkauf.betrag)} pro Woche sind für Einkäufe reserviert.` : 'Reserviere jede Woche einen festen Betrag für Lebensmittel und Haushalt.'}</p><div class="knoepfe"><button class="knopf" data-tun="einkauf">${e.einkauf?.betrag ? 'Ändern' : 'Festlegen'}</button></div></section>
     <section class="bogen"><h2>Tages- und Wochenendbudget</h2><ul class="konto">
+      <li><span class="was">Höchstens pro Werktag<small>was darüber liegt, bleibt zur freien Verfügung</small></span><span class="betrag">${bis(grenze?.werktag ?? Infinity)}</span></li>
+      <li><span class="was">Höchstens pro Wochenendtag</span><span class="betrag">${bis(grenze?.wochenende ?? Infinity)}</span></li>
       <li><span class="was">Sicherheitspuffer<small>bleibt immer unangetastet</small></span><span class="betrag">${geld(e.puffer)}</span></li>
       <li><span class="was">Wochenende<small>${we || 'kein Tag ausgewählt'}</small></span><span class="betrag">${String(e.wochenendfaktor).replace('.', ',')}-fach</span></li>
       <li><span class="was">Gleichmäßig verteilen<small>hält Geld zurück, wenn es nach dem nächsten Eingang eng wird</small></span><span class="betrag">${e.glaetten ? 'an' : 'aus'}</span></li></ul>

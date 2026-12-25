@@ -8,6 +8,8 @@ export const plusTage = (iso, n) => vonNr(tagNr(iso) + n);
 export const abstand = (von, bis) => tagNr(bis) - tagNr(von);
 export const wochentag = iso => new Date(tagNr(iso) * 864e5).getUTCDay(); // 0 = Sonntag
 
+export const wochenstart = iso => plusTage(iso, -((wochentag(iso) + 6) % 7)); // Montag
+
 export const monatVon = iso => iso.slice(0, 7);
 export const monatNr = m => +m.slice(0, 4) * 12 + (+m.slice(5, 7) - 1);
 export const monatAusNr = nr =>

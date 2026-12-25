@@ -1,5 +1,5 @@
 // Eingabeformulare. Jedes Blatt liefert { titel, inhalt, speichern, … }; app.js zeigt es an.
-import { istDatum, monatPlus, monatVon, plusTage } from './datum.js';
+import { istDatum, monatPlus, monatVon, plusTage, wochenstart, wochentag } from './datum.js';
 import { datumVoll, geld, geldFeld, html, leseGeld, monatName, tagKurz } from './format.js';
 import { buchungsId, planRate, sparzielFuer, termine } from './kern.js';
 
@@ -10,7 +10,7 @@ const KAT_AUS = ['Lebensmittel', 'Mensa und Café', 'Wohnen', 'Mobilität', 'Stu
 const KAT_EIN = ['Arbeit', 'BAföG', 'Stipendium', 'Familie', 'Erstattung', 'Sonstiges'];
 
 const feld = (name, eingabe, hinweis, mehr = '') => html`<label class="feld" ${mehr}><span>${name}</span>${eingabe}${hinweis ? html`<small>${hinweis}</small>` : ''}</label>`;
-const geldfeld = (name, wert, mehr = '') => html`<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${wert ? geldFeld(wert) : ''}" ${mehr}>`;
+const geldfeld = (name, wert, mehr = '', platzhalter = '0,00') => html`<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="${platzhalter}" value="${wert ? geldFeld(wert) : ''}" ${mehr}>`;
 const wahl = (name, werte, aktuell) => html`<select name="${name}" id="${name}">${werte.map(([w, t]) => html`<option value="${w}" ${String(w) === String(aktuell ?? '') ? 'selected' : ''}>${t}</option>`)}</select>`;
 const radios = (name, werte, aktuell, klasse = '') => html`<div class="wahl ${klasse}">${werte.map(([w, t, h]) => html`<label><input type="radio" name="${name}" value="${w}" ${w === aktuell ? 'checked' : ''}><span>${t}${h ? html`<small>${h}</small>` : ''}</span></label>`)}</div>`;
 const gruppe = (titel, inhalt, mehr = '') => html`<fieldset class="feld" ${mehr}><legend>${titel}</legend>${inhalt}</fieldset>`;
@@ -53,6 +53,10 @@ export function buchung(z, b, vorgabe = {}) {
   const { o, heute } = z.lage, h = heute;
   const art = b?.art || vorgabe.art || 'aus';
   const einfach = !b || ((b.art === 'ein' || b.art === 'aus') && !b.regel);
+  const woche = z.lage.einkauf, frei = z.lage.ueberschuss;
+  const umfang = b ? (b.einkauf && woche ? 'einkauf' : b.alltag ? 'alltag' : 'unerwartet') : vorgabe.umfang || (woche ? 'einkauf' : 'alltag');
+  const katAnfang = art !== 'aus' ? '' : b ? b.kat : vorgabe.umfang === 'unerwartet' ? 'Sonstiges' : '';
+  let selbst = !!vorgabe.umfang; // Art der Ausgabe von Hand gewählt: dann nicht mehr nach der Kategorie richten
   const bekannt = new Map(o.buchungen.filter(x => !x.regel && !x.plan && x.text).sort((x, y) => x.u - y.u).map(x => [x.text.toLowerCase(), x]));
   return {
     titel: b ? 'Buchung bearbeiten' : 'Eintragen', knopf: b ? 'Speichern' : 'Eintragen',
@@ -61,17 +65,21 @@ export function buchung(z, b, vorgabe = {}) {
       ${feld('Betrag', geldfeld('betrag', b ? (art === 'korrektur' ? b.betrag : Math.abs(b.betrag)) : 0, FOKUS))}
       ${feld(b?.plan ? 'Text' : 'Wofür?', html`<input name="text" maxlength="120" autocomplete="off" list="texte" value="${b?.text || ''}" placeholder="${b ? '' : 'z. B. Mensa'}"><datalist id="texte">${[...new Set([...bekannt.values()].map(x => x.text))].slice(-60).map(t => html`<option value="${t}"></option>`)}</datalist>`)}
       ${einfach ? html`
-        <div class="feld" ${wenn('art=aus')}><label for="kat-aus">Kategorie</label>${kategorien(o, 'aus', art === 'aus' ? b?.kat : '')}</div>
+        <div class="feld" ${wenn('art=aus')}><label for="kat-aus">Kategorie</label>${kategorien(o, 'aus', katAnfang)}</div>
         <div class="feld" ${wenn('art=ein')}><label for="kat-ein">Kategorie</label>${kategorien(o, 'ein', art === 'ein' ? b?.kat : '')}</div>
         ${gruppe('Art der Ausgabe', radios('umfang', [
+          ...(woche ? [['einkauf', 'Einkauf', woche.rest ? `Geht vom Einkaufsbudget der Woche ab, noch ${geld(woche.rest)} übrig.` : 'Das Einkaufsbudget dieser Woche ist aufgebraucht.']] : []),
           ['alltag', 'Alltag', 'Geht vom Budget dieses Tages ab.'],
-          ['unerwartet', 'Unerwartet', 'Wird auf alle Tage bis zum nächsten Eingang verteilt.']], b && !b.alltag ? 'unerwartet' : 'alltag'), wenn('art=aus'))}` : ''}
+          z.lage.grenze ? ['unerwartet', 'Unerwartet oder extra', frei ? `Geht zuerst vom frei verfügbaren Geld ab (${geld(frei)}), dann von allen Tagen bis zum nächsten Eingang.` : 'Wird auf alle Tage bis zum nächsten Eingang verteilt.']
+            : ['unerwartet', 'Unerwartet', 'Wird auf alle Tage bis zum nächsten Eingang verteilt.']], umfang), wenn('art=aus'))}` : ''}
       ${feld('Datum', html`<input type="date" name="datum" required value="${b?.datum || h}">`, einfach ? 'Liegt es in der Zukunft, wird der Betrag bis dahin eingeplant.' : '')}`,
     beiEingabe(form, name) {
-      if (name !== 'text' || b) return;
-      const treffer = bekannt.get(form.text.value.trim().toLowerCase());
+      if (name === 'umfang') selbst = true;
+      if (b || (name !== 'text' && name !== 'kat-aus')) return;
+      const treffer = name === 'text' && bekannt.get(form.text.value.trim().toLowerCase());
       const kat = treffer && form[`kat-${treffer.art}`];
       if (kat && treffer.art === form.art.value && [...kat.options].some(x => x.value === treffer.kat)) kat.value = treffer.kat;
+      if (woche && !selbst && (treffer || name === 'kat-aus')) form.umfang.value = treffer?.einkauf || form['kat-aus'].value === 'Lebensmittel' ? 'einkauf' : 'alltag';
     },
     async speichern(fd) {
       const a = fd.get('art'), betrag = geldAus(fd, 'betrag', { minus: a === 'korrektur' }), datum = datumAus(fd, 'datum');
@@ -79,8 +87,9 @@ export function buchung(z, b, vorgabe = {}) {
       const satz = { ...(b || { id: buchungsId(monatVon(datum), neueId()), t: 'b' }), art: a, betrag: vz * betrag, datum, text: textAus(fd, 'text') };
       if (einfach) {
         satz.kat = katAus(fd, a);
-        delete satz.alltag;
+        delete satz.alltag; delete satz.einkauf;
         if (a === 'aus' && fd.get('umfang') === 'alltag' && datum <= h) satz.alltag = true;
+        if (a === 'aus' && fd.get('umfang') === 'einkauf') satz.einkauf = true;
       }
       return { saetze: [satz], meldung: b ? 'Gespeichert' : `${geld(betrag)} ${a === 'ein' ? 'eingenommen' : datum > h ? 'eingeplant' : 'eingetragen'}` };
     },
@@ -301,16 +310,45 @@ export function kontostand(z) {
   };
 }
 
+export function einkauf(z) {
+  const { o, heute } = z.lage, alt = o.einst.einkauf?.betrag ? o.einst.einkauf : null, w = wochenstart(heute), n = plusTage(w, 7);
+  return {
+    titel: 'Einkaufsbudget pro Woche',
+    inhalt: html`${feld('So viel brauche ich pro Woche', geldfeld('betrag', alt?.betrag, FOKUS), 'Gilt von Montag bis Sonntag. Das Geld liegt getrennt vom Tagesbudget bereit, was am Sonntag übrig ist, wird wieder frei.')}
+      ${alt ? '' : gruppe('Beginnt', radios('ab', [[w, 'diese Woche', 'Der volle Betrag gilt bis Sonntag.'], [n, 'nächste Woche', `ab ${tagKurz(n)}`]], [1, 2, 3, 4].includes(wochentag(heute)) ? w : n, 'reihe'))}
+      <p class="leise klein" id="vorschau" style="margin-top:.9rem" aria-live="polite"></p>`,
+    beiEingabe(form) {
+      const wert = leseGeld(form.betrag.value);
+      form.querySelector('#vorschau').textContent = wert > 0 ? `Im Monat sind das im Schnitt ${geld(Math.round(wert * 365.25 / 84))}.` : '';
+    },
+    async speichern(fd) {
+      const betrag = geldAus(fd, 'betrag');
+      return { saetze: [{ id: 'e:einkauf', t: 'e', wert: { betrag, ab: alt?.ab || fd.get('ab') } }], meldung: `Einkaufsbudget ${geld(betrag)} pro Woche` };
+    },
+    loeschen: alt && (() => ({ saetze: [{ id: 'e:einkauf', t: 'e', wert: null }], meldung: 'Einkaufsbudget ausgeschaltet' })), loeschText: 'Ausschalten',
+  };
+}
+
 export function budget(z) {
   const e = z.lage.o.einst;
   return {
     titel: 'Tages- und Wochenendbudget',
-    inhalt: html`${feld('Sicherheitspuffer', geldfeld('puffer', e.puffer), 'Bleibt immer übrig.')}
+    inhalt: html`<div class="zwei">${feld('Höchstens pro Werktag', geldfeld('hoechstW', e.hoechst?.werktag, '', 'ohne Grenze'))}${feld('Höchstens pro Wochenendtag', geldfeld('hoechstWe', e.hoechst?.wochenende, '', 'wie Werktag'))}</div>
+      <p class="leise klein" id="vorschau" style="margin-top:.4rem" aria-live="polite"></p>
+      ${feld('Sicherheitspuffer', geldfeld('puffer', e.puffer), 'Bleibt immer übrig.')}
       ${gruppe('Das ist Wochenende', html`<div class="wahl reihe">${[[5, 'Freitag'], [6, 'Samstag'], [0, 'Sonntag']].map(([w, t]) => html`<label><input type="checkbox" name="tage" value="${w}" ${e.wochenendtage.includes(w) ? 'checked' : ''}><span>${t}</span></label>`)}</div>`)}
       ${feld('Ein Wochenendtag bekommt', wahl('faktor', [[1, 'so viel wie ein Werktag'], ...[1.5, 2, 2.5, 3, 4].map(n => [n, `${String(n).replace('.', ',')}-mal so viel wie ein Werktag`])], e.wochenendfaktor))}
       <label class="haken"><input type="checkbox" name="glaetten" ${e.glaetten ? 'checked' : ''}><span>Gleichmäßig verteilen<small class="leise klein" style="display:block">Ist der nächste Eingang klein, bleibt schon vorher Geld für die Zeit danach übrig. Ohne Haken wird alles bis zum nächsten Eingang verteilt.</small></span></label>`,
+    beiEingabe(form) {
+      const w = leseGeld(form.hoechstW.value) || 0, we = leseGeld(form.hoechstWe.value) || 0, f = +form.faktor.value;
+      form.hoechstWe.placeholder = w ? geldFeld(w * f) : 'ohne Grenze';
+      form.querySelector('#vorschau').textContent = w || we
+        ? `Höchstens ${w ? `${geld(w)} an Werktagen und ` : ''}${geld(we || w * f)} an Wochenendtagen. ${w ? 'Was darüber hinaus übrig ist, bleibt zur freien Verfügung.' : 'Was dort übrig bleibt, bekommen die Werktage.'}`
+        : 'Ohne Grenze wird alles Geld auf die Tage verteilt.';
+    },
     async speichern(fd) {
-      return { saetze: [['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', fd.getAll('tage').map(Number)], ['wochenendfaktor', +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
+      const werktag = geldAus(fd, 'hoechstW', { leer: true, null: true }), wochenende = geldAus(fd, 'hoechstWe', { leer: true, null: true });
+      return { saetze: [['hoechst', werktag || wochenende ? { werktag, wochenende } : null], ['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', fd.getAll('tage').map(Number)], ['wochenendfaktor', +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
         .filter(([k, w]) => JSON.stringify(e[k]) !== JSON.stringify(w)).map(([k, wert]) => ({ id: `e:${k}`, t: 'e', wert })), meldung: 'Gespeichert' };
     },
   };

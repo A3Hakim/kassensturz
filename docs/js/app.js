@@ -48,7 +48,7 @@ function zeichne() {
   if ($('#leiste-rahmen')) $('#leiste-rahmen').scrollLeft = rollen;
   if (tabelle) $('#tabelle-tage').open = true;
   if (wo) {
-    const ziel = (wo.id && document.getElementById(wo.id)) || (wo.tun && [...document.querySelectorAll(`main [data-tun="${wo.tun}"]`)].find(e => e.dataset.tag === wo.tag && e.dataset.id === wo.satz));
+    const ziel = (wo.id && document.getElementById(wo.id)) || (wo.tun && [...document.querySelectorAll(`main [data-tun="${wo.tun}"]`)].find(e => e.dataset.tag === wo.tag && e.dataset.id === wo.satz && e.offsetParent));
     ziel?.focus({ preventScroll: true });
     if (ziel?.id === 'suche') ziel.setSelectionRange?.(wo.von, wo.bis);
   }
@@ -316,7 +316,8 @@ function zuruecksetzenBlatt() {
 const finde = id => lager.saetze.get(id);
 const AKTION = {
   zu: () => blatt.close(),
-  'buchung-neu': () => zeigeBlatt(Blaetter.buchung(z)),
+  'buchung-neu': d => zeigeBlatt(Blaetter.buchung(z, null, { umfang: d?.umfang })),
+  einkauf: () => zeigeBlatt(Blaetter.einkauf(z)),
   buchung: d => { const b = finde(d.id); if (b.offen && b.regel) zeigeBlatt(Blaetter.termin(z, { ...b, name: b.text })); else zeigeBlatt(Blaetter.buchung(z, b)); },
   termin: d => {
     const e = z.lage.ereignisse.find(x => x.id === d.id), b = finde(d.id);

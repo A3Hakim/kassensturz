@@ -5,6 +5,8 @@ Persönliches Buchhaltungsprogramm für Laptop, Tablet und Handy. Eine installie
 - **Einnahmen und Ausgaben** mit eigenem Monatstag, Bankarbeitstag-Regel, Rhythmus und Verspätung
 - **Plötzliche Ausgaben**, die sich auf alle Tage bis zum nächsten Eingang verteilen
 - **Tagesbudget und Wochenendbudget**, vorausgerechnet bis zum nächsten Zahlungseingang
+- **Einkaufsbudget** pro Woche, getrennt vom Tagesgeld
+- **Obergrenze** für das Tagesgeld: Was darüber liegt, bleibt zur freien Verfügung
 - **Sparziel** pro Monat und vier Arten von **Sparplänen**
 - **Abgleich** über ein privates GitHub-Repository, Ende-zu-Ende-verschlüsselt, auch offline nutzbar
 
@@ -22,10 +24,13 @@ Persönliches Buchhaltungsprogramm für Laptop, Tablet und Handy. Eine installie
 
 ## So wird gerechnet
 
-    frei = verfügbares Geld − feste und geplante Ausgaben − Sparraten − Puffer   (bis zum nächsten Eingang)
-    Budget pro Werktag = frei ÷ (Werktage + Faktor × Wochenendtage)
+    frei = verfügbares Geld − feste und geplante Ausgaben − Einkaufsbudget − Sparraten − Puffer   (bis zum nächsten Eingang)
+    Budget pro Werktag = frei ÷ (Werktage + Faktor × Wochenendtage), höchstens die Obergrenze
+    zur freien Verfügung = frei − Tagesbudgets, soweit feste Ausgaben nach dem nächsten Eingang gedeckt bleiben
 
 Alltagsausgaben von heute gehen vom heutigen Budget ab. Wer überzieht, hat an den folgenden Tagen entsprechend weniger, wer spart, mehr. Eingänge, die du bestätigen willst, zählen erst nach der Bestätigung.
+
+Das Einkaufsbudget gilt von Montag bis Sonntag und liegt ab Wochenbeginn bereit. Ein Einkauf in diesem Rahmen ändert das Tagesbudget nicht, der Rest wird am Wochenende wieder frei. Gibt es eine Obergrenze, gehen unerwartete Ausgaben und überzogene Tage zuerst vom frei verfügbaren Geld ab.
 
 ## Abgleich und Datenschutz
 
