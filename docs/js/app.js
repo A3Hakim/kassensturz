@@ -61,12 +61,17 @@ function zeichneStand() {
   if ($('#stand-lang')) $('#stand-lang').textContent = s.lang;
 }
 
-let hinweisUhr;
+let hinweisUhr, neueFassung = null; // neueFassung: übernimmt die geladene Fassung
 function hinweis(text, knopf, tun, dauer = 6000) {
   clearTimeout(hinweisUhr);
   $('#hinweis').innerHTML = html`<div><span>${text}</span>${knopf ? html`<button type="button">${knopf}</button>` : ''}</div>`;
-  if (knopf) $('#hinweis button').onclick = () => { $('#hinweis').innerHTML = ''; tun(); };
-  if (dauer) hinweisUhr = setTimeout(() => ($('#hinweis').innerHTML = ''), dauer);
+  if (knopf) $('#hinweis button').onclick = () => { clearTimeout(hinweisUhr); hinweisEnde(); tun(); };
+  if (dauer) hinweisUhr = setTimeout(hinweisEnde, dauer);
+}
+// Der Hinweis auf eine neue Fassung wartet, bis eine andere Meldung vorbei ist, und bleibt dann stehen
+function hinweisEnde() {
+  $('#hinweis').innerHTML = '';
+  if (neueFassung) hinweis('Eine neue Fassung ist da.', 'Jetzt laden', () => { const los = neueFassung; neueFassung = null; hinweisEnde(); los(); }, 0);
 }
 
 // ---------- Formulare ----------
@@ -409,11 +414,26 @@ async function dienst() {
   if (!('serviceWorker' in navigator) || (lokal && !new URLSearchParams(location.search).has('sw'))) return;
   const hatte = !!navigator.serviceWorker.controller;
   const r = await navigator.serviceWorker.register('sw.js');
-  const melde = w => { if (w && navigator.serviceWorker.controller) hinweis('Eine neue Fassung ist da.', 'Jetzt laden', () => w.postMessage('uebernehmen'), 0); };
+  const melde = w => {
+    if (!w || !navigator.serviceWorker.controller) return;
+    const frei = neueFassung || !$('#hinweis').childElementCount;
+    neueFassung = () => w.postMessage('uebernehmen');
+    if (frei) hinweisEnde();
+  };
   melde(r.waiting);
   r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') melde(w); }); });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte) location.reload(); });
-  setInterval(() => r.update().catch(() => {}), 36e5);
+  // Nachsehen beim Öffnen, bei jeder Rückkehr zur App und sonst alle zehn Minuten, höchstens einmal pro Minute
+  let zuletzt = 0;
+  const suche = () => {
+    if (document.hidden || Date.now() - zuletzt < 6e4) return;
+    zuletzt = Date.now();
+    r.update().catch(() => { zuletzt = 0; }); // ohne Netz: beim nächsten Anlass wieder
+  };
+  suche();
+  document.addEventListener('visibilitychange', suche);
+  addEventListener('online', suche);
+  setInterval(suche, 6e5);
 }
 
 try {
