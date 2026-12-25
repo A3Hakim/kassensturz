@@ -311,8 +311,12 @@ export function verteile(frei, gruppen) { // [{ n, gewicht, grenze }]
 }
 
 const sichtweite = d => plusTage(imMonat(monatPlus(monatVon(d), 1), +d.slice(8)), 5);
+// Gut zwei Monate reichen für die Frage, was über die Grenzen hinaus frei bleibt, egal wie weit die Vorschau geht
+const fern = d => plusTage(sichtweite(plusTage(d, 35)), 1);
 
-export function lage(saetze, heute, tageVoraus = 35) {
+export const inDreiMonaten = d => imMonat(monatPlus(monatVon(d), 3), +d.slice(8));
+
+export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
   const o = ordne(saetze);
   const { puffer, wochenendfaktor, wochenendtage, glaetten, hoechst } = o.einst;
   const istWe = d => wochenendtage.includes(wochentag(d));
@@ -320,9 +324,8 @@ export function lage(saetze, heute, tageVoraus = 35) {
   const begrenzt = grenzeW < Infinity || grenzeWe < Infinity;
   const proTag = (satz, we) => (we ? Math.min(satz * wochenendfaktor, grenzeWe) : Math.min(satz, grenzeW));
   const summeTage = (p, satz) => p.werktage * proTag(satz, false) + p.wetage * proTag(satz, true);
-  const ende = plusTage(heute, tageVoraus);
   // Weit genug schauen, um auch seltene Eingänge (etwa vierteljährliche) zu finden
-  let weit = plusTage(sichtweite(ende), 1);
+  let weit = [plusTage(sichtweite(ende), 1), fern(heute)].sort()[1];
   const spaeter = [...o.regeln.filter(r => r.art === 'ein').map(r => termine(r, plusTage(ende, 1), plusTage(ende, 400)).find(t => !o.alle.has(buchungsId(t.monat, r.id))))
     .filter(Boolean).map(t => plusTage(t.datum, 15)), ...o.buchungen.filter(b => b.art === 'ein' && b.datum > ende).map(b => b.datum)].sort()[0];
   if (spaeter > weit) weit = spaeter;
@@ -337,7 +340,7 @@ export function lage(saetze, heute, tageVoraus = 35) {
 
   // Wie viel pro (Werk-)Tag geht, wenn am Morgen von `tag` das Geld `basis` da ist?
   function satzAb(tag, basis) {
-    const eingaenge = [...new Set(ev.filter(e => e.art === 'ein' && e.datum > tag).map(e => e.datum))];
+    const eingaenge = [...new Set(ev.filter(e => e.art === 'ein' && e.datum > tag).map(e => e.datum))].filter((d, i) => i < 2 || d <= fern(tag));
     const freiBis = bis => ev.reduce((s, e) => (e.datum >= tag && e.datum < bis ? s + e.betrag : s), basis - puffer);
     const ohneEingang = !eingaenge.length;
     if (ohneEingang) eingaenge.push(plusTage(tag, 30));
@@ -363,12 +366,19 @@ export function lage(saetze, heute, tageVoraus = 35) {
   const morgens = saldo + alltagHeute;
   const start = satzAb(heute, morgens);
   const tage = [];
-  let basis = morgens, satz = start, danach = null;
+  let basis = morgens, satz = start, danach = null, engpass = null, leerAb = null;
   const ausUeberschuss = Math.min(start.ueber, Math.max(0, alltagHeute - Math.floor(proTag(start.satz, istWe(heute)) + 1e-6))); // heute überzogen: zuerst von hier
   const ueberschuss = start.ueber - ausUeberschuss;
   for (let d = heute; d <= ende; d = plusTage(d, 1)) {
     const heutige = ev.filter(e => e.datum === d);
-    if (d > heute && heutige.some(e => e.art === 'ein')) satz = satzAb(d, basis);
+    if (d > heute && (heutige.some(e => e.art === 'ein') || d === satz.naechster.bis)) {
+      satz = satzAb(d, basis);
+      if (satz.ohneEingang) { if (satz.satz < 1) leerAb ||= d; }
+      else if (satz.naechster.frei < -0.5) if (!engpass) {
+        const fehlt = -Math.round(satz.naechster.frei); // erst wird der Puffer angebrochen, dann fehlt wirklich Geld
+        engpass = { ab: d, bis: satz.naechster.bis, ausPuffer: Math.min(fehlt, puffer), betrag: Math.max(0, fehlt - puffer) };
+      }
+    }
     if (d === start.naechster.bis && !start.ohneEingang) danach = { ab: d, satzWerktag: Math.floor(proTag(satz.satz, false) + 1e-6),
       ...(ueberschuss ? { ohneUeberschuss: Math.floor(proTag(satzAb(d, basis - ueberschuss).satz, false) + 1e-6) } : {}) };
     const budget = Math.floor(proTag(satz.satz, istWe(d)) + 1e-6);
@@ -405,6 +415,7 @@ export function lage(saetze, heute, tageVoraus = 35) {
     heuteBudget: tage[0].budget, heuteAusgegeben: alltagHeute, heuteRest: tage[0].rest,
     satzWerktag: Math.floor(proTag(start.satz, false) + 1e-6), satzWochenende: Math.floor(proTag(start.satz, true) + 1e-6),
     tage, wochenenden, danach, glaetten,
+    engpass, leerAb,                 // erster Zeitraum, in dem Geld fehlt; Tag, ab dem ohne neuen Eingang nichts mehr da ist
     einkauf: einkaufswoche(o, heute),
     grenze: begrenzt ? { werktag: grenzeW, wochenende: grenzeWe } : null,
     ueberschuss, ausUeberschuss,

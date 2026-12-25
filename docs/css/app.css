@@ -147,10 +147,20 @@ main { padding: max(1rem, env(safe-area-inset-top)) 1rem calc(var(--unten) + 1.5
 .we-liste small { grid-column: 1 / -1; }
 
 /* Tagesleiste */
-.leiste-rahmen { overflow-x: auto; margin: 0 -1.15rem; padding: 0 1.15rem .4rem; scrollbar-width: thin; scrollbar-color: var(--linie-stark) transparent; }
-@media (min-width: 40rem) { .leiste-rahmen { margin: 0 -1.5rem; padding-inline: 1.5rem; } }
+.leiste-rahmen { overflow-x: auto; margin: .7rem -1.15rem 0; padding: 0 1.15rem .4rem; scrollbar-width: thin; scrollbar-color: var(--linie-stark) transparent; }
+@media (min-width: 40rem) { .leiste-rahmen { margin-inline: -1.5rem; padding-inline: 1.5rem; } }
 .tagesleiste { display: flex; min-width: max-content; }
-.tagesleiste button { flex: 1 0 2.5rem; width: 2.5rem; display: grid; grid-template-rows: 1.15rem 7rem .95rem auto auto; justify-items: center; background: none; border: 0; padding: .3rem 0 .4rem; border-radius: 8px; font-size: .75rem; color: var(--tinte-2); position: relative; }
+.monatsblock { display: grid; justify-items: start; }
+.monatsblock + .monatsblock { border-left: 1px solid var(--linie-stark); }
+.monatsname { position: sticky; left: 0; padding: .3rem .55rem; font-size: .8125rem; font-weight: 600; color: var(--tinte-2); }
+.monatstage { display: flex; }
+.monatsknoepfe { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.6rem, 1fr)); gap: .5rem; margin-bottom: .5rem; }
+.monatsknoepfe button { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 .4rem; text-align: left; padding: .5rem .7rem; border: 1px solid var(--linie); border-radius: 10px; background: var(--feld); font-size: .8125rem; color: var(--tinte-2); }
+.monatsknoepfe button:hover { border-color: var(--linie-stark); }
+.monatsknoepfe span { grid-column: 1 / -1; }
+.monatsknoepfe strong { font: 650 1.1rem/1.2 var(--zahl); color: var(--tinte); white-space: nowrap; }
+.monatsknoepfe strong.rot { color: var(--rot); }
+.tagesleiste button { flex: 0 0 2.5rem; width: 2.5rem; display: grid; grid-template-rows: 1.15rem 7rem .95rem auto auto; justify-items: center; background: none; border: 0; padding: .3rem 0 .4rem; border-radius: 8px; font-size: .75rem; color: var(--tinte-2); position: relative; }
 .tagesleiste button:hover { background: color-mix(in srgb, var(--linie) 45%, transparent); }
 .tagesleiste button[aria-pressed=true] { background: var(--gruen-hell); color: var(--tinte); }
 .tagesleiste .kappe { font-size: .75rem; font-weight: 600; color: var(--tinte); white-space: nowrap; line-height: 1.15rem; }
@@ -175,6 +185,7 @@ details[open] > summary { margin-bottom: .3rem; }
 .tabelle { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .tabelle th { text-align: left; font-weight: 600; color: var(--tinte-2); }
 .tabelle th, .tabelle td { padding: .4rem .5rem .4rem 0; border-bottom: 1px solid var(--linie); vertical-align: top; }
+.tabelle .monatszeile { padding-top: 1rem; color: var(--tinte); }
 .tabelle .betrag, .tabelle th.r { text-align: right; padding-right: 0; padding-left: .5rem; }
 
 /* ---------- Buchungen, Regeln, Sparen ---------- */

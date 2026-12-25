@@ -341,12 +341,20 @@ const AKTION = {
   'koppeln-zeigen': koppelnZeigen,
   abgleich: () => { if (lager.meta.zugang) { pause = 0; sync.art = 'laeuft'; zeichneStand(); gleicheAb(); } else location.hash = 'einstellungen'; },
   tag: d => { ui.tag = d.tag; zeichne(); },
+  springe: d => { ui.tag = d.tag; zeichne(); rolleZu(d.tag); },
+  'alle-termine': () => { ui.alleTermine = !ui.alleTermine; zeichne(); },
   leiste: d => { ui.leiste = d.wert; zeichne(); },
   monat: d => { ui.monat = monatPlus(ui.monat || monatVon(heute), +d.schritt); ui.suche = ''; zeichne(); },
   sichern: () => speichereDatei(`Kassensturz-Sicherung ${heute}.json`, JSON.stringify({ programm: 'Kassensturz', version: 1, datum: heute, saetze: [...lager.saetze.values()] }), 'application/json'),
   csv, wiederherstellen: () => zeigeBlatt(wiederherstellenBlatt()), zuruecksetzen: () => zeigeBlatt(zuruecksetzenBlatt()),
   installieren: async () => { const i = installieren; installieren = null; await i.prompt(); zeichne(); },
 };
+
+// Vorausrechnung bis zu einem Tag weiterrollen
+function rolleZu(tag, block = 28) {
+  const rahmen = $('#leiste-rahmen'), k = rahmen.querySelector(`[data-tag="${tag}"]`);
+  rahmen.scrollTo({ left: rahmen.scrollLeft + k.getBoundingClientRect().left - rahmen.getBoundingClientRect().left - block, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
 
 document.addEventListener('click', e => {
   const k = e.target.closest('[data-tun]');
@@ -365,6 +373,13 @@ document.addEventListener('pointerout', e => {
     $('#tagdetail').innerHTML = Ansichten.tagdetail(z.lage.tage.find(t => t.datum === ui.tag) || z.lage.tage[0]);
 });
 document.addEventListener('keydown', e => {
+  const saeule = e.target.closest?.('[data-tun=tag]'), schritt = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (saeule && schritt) { // die Tage sind zusammen ein Tab-Stopp, darin geht es mit den Pfeiltasten weiter
+    e.preventDefault();
+    const tage = z.lage.tage, t = tage[tage.findIndex(x => x.datum === saeule.dataset.tag) + schritt];
+    if (t) { AKTION.tag({ tag: t.datum }); const neu = $(`.tagesleiste [data-tag="${t.datum}"]`); neu.focus({ preventScroll: true }); neu.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    return;
+  }
   if (e.key === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey && !blatt.open && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && lebt(finde('e:start'))) { e.preventDefault(); AKTION['buchung-neu'](); }
 });
 

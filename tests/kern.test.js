@@ -197,13 +197,14 @@ test('Simulation: Wer jeden Tag sein Budget ausgibt, kommt immer bis zum nächst
     for (let i = 0; i < 120; i++) {
       const heute = D.plusTage('2026-12-25', i);
       buche(m, heute);
-      const l = K.lage(m, heute);
+      const bis = D.plusTage(heute, 2); // geprüft werden heute und morgen
+      const l = K.lage(m, heute, bis);
       if (l.fehlbetrag) { vorher = null; if (glaetten) break; }
       // Vorschau von gestern stimmt mit heute überein, solange kein neuer Eingang dazwischenkam
       if (vorher && !vorher.tage[1].ereignisse.some(e => e.art === 'ein'))
         assert.ok(l.heuteBudget < vorher.tage[1].budget + 60 && (glaetten || l.heuteBudget > vorher.tage[1].budget - 60), `Lauf ${lauf} ${heute}: ${vorher.tage[1].budget} → ${l.heuteBudget}`);
       if (l.heuteBudget > 0) m.set(`x${i}`, buchung(`x${i}`, -l.heuteBudget, heute, { alltag: true }));
-      const danach = K.lage(m, heute);
+      const danach = K.lage(m, heute, bis);
       assert.equal(danach.heuteRest, 0);
       if (!l.fehlbetrag || l.fehlbetrag.spaeter) assert.ok(danach.saldo >= puffer, `Lauf ${lauf}, ${heute}: ${danach.saldo} < ${puffer}`);
       vorher = danach;

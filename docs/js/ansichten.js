@@ -78,26 +78,41 @@ function tagesleiste(z) {
   const wert = t => (stand ? t.saldoAbend : t.budget);
   const hoch = Math.max(1, ...l.tage.map(wert));
   const gewaehlt = l.tage.find(t => t.datum === z.ui.tag) || l.tage[0];
-  let ersteWe = true;
-  const saeulen = l.tage.map((t, i) => {
-    const w = wert(t), ein = t.ereignisse.some(e => e.art === 'ein'), ab = t.ereignisse.some(e => e.betrag < 0 && e.art !== 'einkauf');
-    const zeige = i === 0 || t === gewaehlt || (t.wochenende && ersteWe && l.tage[i - 1] !== gewaehlt && l.tage[i + 1] !== gewaehlt && i > 1);
-    if (zeige && t.wochenende && i > 0) ersteWe = false;
-    return html`<button type="button" data-tun="tag" data-tag="${t.datum}" aria-pressed="${t === gewaehlt ? 'true' : 'false'}"
+  const hatEingang = t => t.ereignisse.some(e => e.art === 'ein');
+  const monate = [];
+  l.tage.forEach((t, i) => {
+    if (monate.at(-1)?.monat !== monatVon(t.datum)) monate.push({ monat: monatVon(t.datum), tage: [], von: i });
+    monate.at(-1).tage.push(t);
+  });
+  // Beträge über den Säulen: gewählter Tag, heute, jeder Eingang, je Monat der erste Tag und das erste Wochenende
+  const beschriftet = new Set([l.tage.indexOf(gewaehlt)]);
+  const ersteWe = m => m.tage.findIndex(t => t.wochenende);
+  for (const i of [0, ...l.tage.flatMap((t, i) => (hatEingang(t) ? [i] : [])), ...monate.flatMap(m => [m.von, ...(ersteWe(m) < 0 ? [] : [m.von + ersteWe(m)])])])
+    if (![i - 1, i, i + 1].some(n => beschriftet.has(n))) beschriftet.add(i);
+  const saeule = (t, i) => {
+    const w = wert(t), ein = hatEingang(t), ab = t.ereignisse.some(e => e.betrag < 0 && e.art !== 'einkauf'), zeige = beschriftet.has(i);
+    return html`<button type="button" data-tun="tag" data-tag="${t.datum}" tabindex="${t === gewaehlt ? 0 : -1}" aria-pressed="${t === gewaehlt ? 'true' : 'false'}"
       class="${[t.wochenende && 'we', !t.vorEingang && 'danach', i === 0 && 'heute', w < 0 && 'minus', ein && 'eingang'].filter(Boolean).join(' ')}"
       aria-label="${tagLang(t.datum)}: Budget ${geld(t.budget)}, abends ${geld(t.saldoAbend)}${ein ? ', Zahlungseingang' : ''}${ab ? ', Abbuchung' : ''}">
       <span class="kappe">${zeige ? geldGanz(w) : ''}</span>
       <span class="saeule" style="height:${Math.max(2, Math.round((Math.abs(w) / hoch) * 1000) / 10)}%"></span>
       <span class="zeichen">${ein ? '▲' : ''}${ab ? '▼' : ''}</span><span>${TAGE[wochentag(t.datum)]}</span><b>${+t.datum.slice(8)}</b></button>`;
-  });
+  };
+  const letzter = l.tage.at(-1).datum;
   return html`<section class="bogen" aria-label="Vorausrechnung">
     <div class="bogen-kopf"><h2>Vorausrechnung</h2>
       <div class="segment" role="group" aria-label="Anzeige"><button data-tun="leiste" data-wert="budget" aria-pressed="${!stand ? 'true' : 'false'}">Budget pro Tag</button><button data-tun="leiste" data-wert="stand" aria-pressed="${stand ? 'true' : 'false'}">Geld am Abend</button></div></div>
-    <div class="leiste-rahmen" id="leiste-rahmen"><div class="tagesleiste">${saeulen}</div></div>
+    <div class="monatsknoepfe" role="group" aria-label="Zu einem Monat springen">${monate.map(m => { const t = m.tage.at(-1); return html`<button type="button" data-tun="springe" data-tag="${m.tage[0].datum}"><span>${monatNur(m.monat)}</span><strong class="${t.saldoAbend < 0 ? 'rot' : ''}">${geldGanz(t.saldoAbend)}</strong><small>am ${+t.datum.slice(8)}.</small></button>`; })}</div>
+    <p class="klein leise">Drei Monate bis ${tagKurz(letzter)} So viel ist jeweils am Monatsende da, wenn du jeden Tag dein Budget ausgibst.</p>
+    ${l.engpass && !l.fehlbetrag ? html`<p class="danach-hinweis"><strong>Vom ${tagKurz(l.engpass.ab)} bis ${tagKurz(l.engpass.bis)} wird es eng.</strong> ${l.engpass.betrag
+      ? `Für das, was fest eingeplant ist, fehlen voraussichtlich ${geld(l.engpass.betrag)}${l.engpass.ausPuffer ? ', auch wenn du den Sicherheitspuffer aufbrauchst' : ''}.`
+      : `Fürs Tagesgeld bleibt nichts, und ${geld(l.engpass.ausPuffer)} vom Sicherheitspuffer werden gebraucht.`}</p>` : ''}
+    ${l.leerAb ? html`<p class="danach-hinweis">Ab ${tagKurz(l.leerAb)} ist kein Geld mehr eingeplant, weil danach kein Zahlungseingang eingetragen ist.</p>` : ''}
+    <div class="leiste-rahmen" id="leiste-rahmen"><div class="tagesleiste">${monate.map(m => html`<div class="monatsblock"><span class="monatsname">${monatName(m.monat)}</span><div class="monatstage">${m.tage.map((t, i) => saeule(t, m.von + i))}</div></div>`)}</div></div>
     <div class="legende"><span><i></i>Werktag</span><span><i class="we"></i>Wochenende</span><span>▲ Eingang</span><span>▼ Abbuchung oder Sparrate</span><span>blass: nach dem nächsten Eingang</span></div>
     <div class="tagdetail" id="tagdetail">${tagdetail(gewaehlt)}</div>
     <details id="tabelle-tage"><summary>Als Tabelle anzeigen</summary><table class="tabelle"><thead><tr><th>Tag</th><th>Was passiert</th><th class="r">Budget</th><th class="r">Abends</th></tr></thead>
-      <tbody>${l.tage.map(t => html`<tr><td class="betrag" style="text-align:left;padding-left:0">${tagKurz(t.datum)}</td><td>${t.ereignisse.map(e => `${e.name} ${geldVz(e.betrag)}`).join(', ')}</td><td class="betrag">${geld(t.budget)}</td><td class="betrag">${geld(t.saldoAbend)}</td></tr>`)}</tbody></table></details>
+      <tbody>${monate.map(m => html`<tr><th colspan="4" class="monatszeile">${monatName(m.monat)}</th></tr>${m.tage.map(t => html`<tr><td class="betrag" style="text-align:left;padding-left:0">${tagKurz(t.datum)}</td><td>${t.ereignisse.map(e => `${e.name} ${geldVz(e.betrag)}`).join(', ')}</td><td class="betrag">${geld(t.budget)}</td><td class="betrag">${geld(t.saldoAbend)}</td></tr>`)}`)}</tbody></table></details>
   </section>`;
 }
 
@@ -158,12 +173,14 @@ function rechnung(l) {
   </section>`;
 }
 
-function kommt(l) {
-  const liste = l.ereignisse.filter(e => e.datum <= plusTage(l.heute, 35) && e.art !== 'einkauf').slice(0, 12);
+function kommt({ lage: l, ui }) {
+  const letzter = l.tage.at(-1).datum, kurz = 10;
+  const alle = l.ereignisse.filter(e => e.datum <= letzter && e.art !== 'einkauf'), liste = ui.alleTermine ? alle : alle.slice(0, kurz);
   return html`<section class="bogen" aria-label="Kommende Zahlungen"><div class="bogen-kopf"><h2>Kommt als Nächstes</h2></div>
     ${liste.length ? html`<ul class="konto">${liste.map(e => html`<li>${e.art === 'zielrest'
       ? html`<span class="was">${e.name}<small>${tagKurz(e.datum)}</small></span>`
       : html`<button class="was" data-tun="termin" data-id="${e.id}">${e.name}<small>${tagKurz(e.datum)}, ${inTagen(abstand(l.heute, e.datum))}${e.fruehestens < e.datum && e.art === 'ein' ? ', spätestens' : ''}</small></button>`}${mitBetrag(e.betrag)}</li>`)}</ul>
+      ${alle.length > kurz ? html`<button type="button" class="textknopf" data-tun="alle-termine" aria-expanded="${ui.alleTermine ? 'true' : 'false'}">${ui.alleTermine ? 'Weniger anzeigen' : `Alle ${alle.length} Termine bis ${tagKurz(letzter)} anzeigen`}</button>` : ''}
       <p class="klein leise" style="margin-top:.6rem">Tippe auf einen Eintrag, wenn Tag oder Betrag diesmal anders sind.</p>`
       : html`<div class="leer"><p>Noch nichts geplant. Trage zuerst ein, was jeden Monat kommt und geht.</p><a class="knopf" href="#regeln">Regelmäßiges eintragen</a></div>`}
   </section>`;
@@ -176,7 +193,7 @@ export function heute(z) {
     ${meldungen(z)}
     ${erste ? html`<div class="meldung gut"><div><strong>Damit das Budget stimmt, fehlen noch deine festen Beträge.</strong><br><span class="klein">Trage Einnahmen und monatliche Ausgaben mit ihrem Monatstag ein.</span></div>
       <div class="knoepfe"><button class="knopf haupt eng" data-tun="regel-neu" data-art="ein">Einnahme</button><button class="knopf eng" data-tun="regel-neu" data-art="aus">Ausgabe</button></div></div>` : ''}
-    <div class="spalten"><div>${heldenteil(l)}<div class="nur-schmal stapel">${toepfchen(l)}${wochenenden(l)}</div>${tagesleiste(z)}${kommt(l)}</div>
+    <div class="spalten"><div>${heldenteil(l)}<div class="nur-schmal stapel">${toepfchen(l)}${wochenenden(l)}</div>${tagesleiste(z)}${kommt(z)}</div>
     <div><div class="nur-breit-block stapel">${toepfchen(l)}${wochenenden(l)}</div>${rechnung(l)}</div></div>`;
 }
 

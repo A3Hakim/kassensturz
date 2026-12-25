@@ -115,7 +115,8 @@ test('Simulation: Tagesbudget, Einkaufsgeld und Überschuss lassen sich immer ga
     for (let i = 0; i < 90; i++) {
       const heute = D.plusTage(HEUTE, i), wo = `Lauf ${lauf} ${heute}`;
       for (const s of K.faelligeSaetze(m, heute)) m.set(s.id, s);
-      let l = K.lage(m, heute);
+      const bis = D.plusTage(heute, 2); // geprüft werden heute und morgen
+      let l = K.lage(m, heute, bis);
       if (l.fehlbetrag) { vorher = null; if (glaetten) break; }
       if (l.grenze) assert.ok(l.tage.every(t => t.budget <= (t.wochenende ? l.grenze.wochenende : l.grenze.werktag)), wo);
       if (vorher && !vorher.tage[1].ereignisse.some(e => e.art === 'ein'))
@@ -124,18 +125,18 @@ test('Simulation: Tagesbudget, Einkaufsgeld und Überschuss lassen sich immer ga
       if (l.einkauf?.rest && (zufall(4) === 0 || l.einkauf.bis === heute)) {
         const kauf = l.einkauf.bis === heute ? l.einkauf.rest : 1 + zufall(l.einkauf.rest);
         m.set(`k${i}`, buchung(`k${i}`, -kauf, heute, { einkauf: true }));
-        const n = K.lage(m, heute);
+        const n = K.lage(m, heute, bis);
         assert.deepEqual([n.heuteBudget, n.ueberschuss], [l.heuteBudget, l.ueberschuss], wo);
         l = n;
       }
       if (l.ueberschuss && zufall(6) === 0) {
         m.set(`x${i}`, buchung(`x${i}`, -l.ueberschuss, heute));
-        const n = K.lage(m, heute);
+        const n = K.lage(m, heute, bis);
         assert.ok(n.ueberschuss <= 1 && Math.abs(n.heuteBudget - l.heuteBudget) <= 1 && !!n.fehlbetrag === !!l.fehlbetrag, `${wo}: Überschuss ${l.ueberschuss}`);
         l = n; mitUeberschuss++;
       }
       if (l.heuteBudget > 0) m.set(`t${i}`, buchung(`t${i}`, -l.heuteBudget, heute, { alltag: true }));
-      const danach = K.lage(m, heute);
+      const danach = K.lage(m, heute, bis);
       assert.equal(danach.heuteRest, 0);
       if (!l.fehlbetrag || l.fehlbetrag.spaeter) assert.ok(danach.saldo >= puffer, `${wo}: ${danach.saldo} < ${puffer}`);
       vorher = danach; geprueft++;

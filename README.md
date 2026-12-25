@@ -4,7 +4,7 @@ Persönliches Buchhaltungsprogramm für Laptop, Tablet und Handy. Eine installie
 
 - **Einnahmen und Ausgaben** mit eigenem Monatstag, Bankarbeitstag-Regel, Rhythmus und Verspätung
 - **Plötzliche Ausgaben**, die sich auf alle Tage bis zum nächsten Eingang verteilen
-- **Tagesbudget und Wochenendbudget**, vorausgerechnet bis zum nächsten Zahlungseingang
+- **Tagesbudget und Wochenendbudget**, vorausgerechnet bis zum nächsten Zahlungseingang, mit einer Vorschau über drei Monate
 - **Einkaufsbudget** pro Woche, getrennt vom Tagesgeld
 - **Obergrenze** für das Tagesgeld: Was darüber liegt, bleibt zur freien Verfügung
 - **Sparziel** pro Monat und vier Arten von **Sparplänen**
