@@ -157,9 +157,10 @@ main { padding: max(1rem, env(safe-area-inset-top)) 1rem calc(var(--unten) + 1.5
 .monatsknoepfe { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.6rem, 1fr)); gap: .5rem; margin-bottom: .5rem; }
 .monatsknoepfe button { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 .4rem; text-align: left; padding: .5rem .7rem; border: 1px solid var(--linie); border-radius: 10px; background: var(--feld); font-size: .8125rem; color: var(--tinte-2); }
 .monatsknoepfe button:hover { border-color: var(--linie-stark); }
-.monatsknoepfe span { grid-column: 1 / -1; }
+.monatsknoepfe span, .monatsknoepfe small { grid-column: 1 / -1; }
 .monatsknoepfe strong { font: 650 1.1rem/1.2 var(--zahl); color: var(--tinte); white-space: nowrap; }
 .monatsknoepfe strong.rot { color: var(--rot); }
+.abzuege { margin-top: .3rem; }
 .tagesleiste button { flex: 0 0 2.5rem; width: 2.5rem; display: grid; grid-template-rows: 1.15rem 7rem .95rem auto auto; justify-items: center; background: none; border: 0; padding: .3rem 0 .4rem; border-radius: 8px; font-size: .75rem; color: var(--tinte-2); position: relative; }
 .tagesleiste button:hover { background: color-mix(in srgb, var(--linie) 45%, transparent); }
 .tagesleiste button[aria-pressed=true] { background: var(--gruen-hell); color: var(--tinte); }
@@ -167,9 +168,9 @@ main { padding: max(1rem, env(safe-area-inset-top)) 1rem calc(var(--unten) + 1.5
 .tagesleiste .saeule { align-self: end; width: 1.35rem; border-radius: 4px 4px 0 0; background: var(--gruen); min-height: 2px; }
 .tagesleiste .we .saeule { background: var(--we); }
 .tagesleiste .minus .saeule { background: var(--rot); }
-.tagesleiste .pause .saeule { position: relative; }
-.tagesleiste .pause .saeule::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1.35rem; border: 1.5px dashed var(--we); border-bottom: 0; border-radius: 4px 4px 0 0; }
+.tagesleiste .pause .saeule { background: none; border: 1.5px dashed var(--we); border-bottom: 0; }
 .tagesleiste .danach .saeule { opacity: .38; }
+.tagesleiste .danach.pause .saeule { opacity: .75; }
 .tagesleiste .zeichen { border-top: 1px solid var(--linie-stark); width: 100%; font-size: .7rem; line-height: 1rem; color: var(--tinte); text-align: center; }
 .tagesleiste b { font-weight: 600; color: var(--tinte); font-variant-numeric: tabular-nums; }
 .tagesleiste .heute b { background: var(--tinte); color: var(--bogen); border-radius: 5px; padding: 0 .35rem; }

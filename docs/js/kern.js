@@ -18,6 +18,7 @@ export const VORGABEN = {
   start: null,                       // { betrag, datum }
   puffer: 0,
   wochenendfaktor: 2,                // ein Wochenendtag zählt so viel wie n Werktage
+  wochenendfest: 0,                  // fester Betrag pro Wochenende statt des Faktors, 0 = Faktor
   wochenendtage: [6, 0],
   glaetten: false,                   // true: Geld über den nächsten Eingang hinaus gleichmäßig verteilen
   einkauf: null,                     // { betrag, ab } – Einkaufsbudget pro Woche, ab = Montag der ersten Woche
@@ -233,7 +234,7 @@ export function kommendes(o, heute, bis) {
   for (const r of o.regeln) for (const { monat, datum } of termine(r, r.ab, bis)) {
     const id = buchungsId(monat, r.id);
     if (o.alle.has(id)) continue;
-    const eintrag = { id, art: r.art, name: r.name, kat: r.kat, regel: r.id, fruehestens: datum, betrag: vorzeichen(r.art) * r.betrag };
+    const eintrag = { id, art: r.art, name: r.name, kat: r.kat, regel: r.id, fruehestens: datum, soll: imMonat(monat, r.tag), betrag: vorzeichen(r.art) * r.betrag };
     if (r.art === 'ein') {
       // Vorsichtig gerechnet: spätester Tag. Überfällige Eingänge zählen erst, wenn sie bestätigt sind.
       const spaet = r.auto ? datum : plusTage(datum, r.verspaetung || 0);
@@ -315,17 +316,22 @@ const sichtweite = d => plusTage(imMonat(monatPlus(monatVon(d), 1), +d.slice(8))
 // Gut zwei Monate reichen für die Frage, was über die Grenzen hinaus frei bleibt, egal wie weit die Vorschau geht
 const fern = d => plusTage(sichtweite(plusTage(d, 35)), 1);
 
-export const inDreiMonaten = d => imMonat(monatPlus(monatVon(d), 3), +d.slice(8));
+// Drei Monate voraus und dann bis zum Monatsende, damit auch der letzte Monat vollständig ist
+export const vorschauEnde = d => monatsende(monatPlus(monatVon(d), 3));
 
-export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
+export function lage(saetze, heute, ende = vorschauEnde(heute)) {
   const o = ordne(saetze);
-  const { puffer, wochenendfaktor, wochenendtage, glaetten, hoechst, schwelle } = o.einst;
+  const { puffer, wochenendfaktor, wochenendtage, glaetten, hoechst, schwelle, wochenendfest } = o.einst;
   const istWe = d => wochenendtage.includes(wochentag(d));
-  const grenzeW = hoechst?.werktag || Infinity, grenzeWe = hoechst?.wochenende || grenzeW * wochenendfaktor;
-  const begrenzt = grenzeW < Infinity || grenzeWe < Infinity;
-  const proTag = (satz, we) => (we ? Math.min(satz * wochenendfaktor, grenzeWe) : Math.min(satz, grenzeW));
-  const tagesgeld = (s, d) => (istWe(d) && d <= s.pause ? 0 : Math.floor(proTag(s.satz, istWe(d)) + 1e-6));
-  const summeTage = (p, satz) => p.werktage * proTag(satz, false) + p.wetage * proTag(satz, true);
+  const fest = wochenendtage.length ? (wochenendfest || 0) / wochenendtage.length : 0; // Festbetrag pro Wochenendtag
+  const grenzeW = hoechst?.werktag || Infinity, grenzeWe = fest || hoechst?.wochenende || grenzeW * wochenendfaktor;
+  const begrenzt = grenzeW < Infinity || (!fest && grenzeWe < Infinity);
+  const ganz = cent => Math.floor(cent + 1e-6);
+  const proTag = (satz, we) => (!we ? Math.min(satz, grenzeW) : fest || Math.min(satz * wochenendfaktor, grenzeWe));
+  // Wochenendtage ohne Wochenendgeld bekommen ein normales Tagesbudget
+  const mitGeld = (s, d) => istWe(d) && !s.pausen.has(d);
+  const tagesgeld = (s, d) => ganz(mitGeld(s, d) && fest ? s.festAm(d) : proTag(s.satz, mitGeld(s, d)));
+  const summeTage = (p, satz) => (p.normal && p.normal * proTag(satz, false)) + (fest ? p.festgeld : p.wetage && p.wetage * proTag(satz, true));
   // Weit genug schauen, um auch seltene Eingänge (etwa vierteljährliche) zu finden
   let weit = [plusTage(sichtweite(ende), 1), fern(heute)].sort()[1];
   const spaeter = [...o.regeln.filter(r => r.art === 'ein').map(r => termine(r, plusTage(ende, 1), plusTage(ende, 400)).find(t => !o.alle.has(buchungsId(t.monat, r.id))))
@@ -341,10 +347,12 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
   for (const b of o.buchungen) if (b.alltag && !b.offen && b.datum <= heute) alltag.set(b.datum, (alltag.get(b.datum) || 0) - b.betrag);
   const alltagHeute = alltag.get(heute) || 0;
 
-  // Die Tage eines laufenden Wochenendes, die vor `tag` schon vorbei sind
+  // Das laufende Wochenende: was vor `tag` schon vorbei ist und welche Tage noch kommen
   function wochenendeBisher(tag) {
-    const w = { tage: 0, betrag: 0 };
-    if (istWe(tag)) for (let d = plusTage(tag, -1); istWe(d) && d >= (o.einst.start?.datum || heute); d = plusTage(d, -1)) { w.tage++; w.betrag += alltag.get(d) || 0; }
+    const w = { tage: 0, betrag: 0, noch: [] };
+    if (!istWe(tag)) return w;
+    for (let d = plusTage(tag, -1); istWe(d) && d >= (o.einst.start?.datum || heute); d = plusTage(d, -1)) { w.tage++; w.betrag += alltag.get(d) || 0; }
+    for (let d = tag; istWe(d); d = plusTage(d, 1)) w.noch.push(d);
     return w;
   }
 
@@ -360,39 +368,52 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
     const weTage = [];
     for (let d = tag; d < alle.at(-1).bis; d = plusTage(d, 1)) if (istWe(d)) weTage.push(d);
 
-    // Verteilt das Geld auf die Tage. Wochenendtage bis einschließlich `pause` bekommen nichts.
-    function messe(pause, bisher = { tage: 0, betrag: 0 }) {
+    // Vom Festbetrag eines begonnenen Wochenendes bleibt, was an den Tagen davor nicht ausgegeben wurde
+    const bisher = wochenendeBisher(tag);
+    const festAm = d => (bisher.tage && bisher.noch.includes(d) ? Math.max(0, wochenendfest - bisher.betrag) / bisher.noch.length : fest);
+
+    // Verteilt das Geld auf die Tage. `pausen` sind Wochenendtage ohne Wochenendgeld: Sie zählen wie Werktage.
+    let pausen = new Set();
+    function messe(ohne, mehrTage = 0, mehrGeld = 0) {
       for (const p of alle) {
-        const we = weTage.filter(d => d < p.bis);
-        p.werktage = p.tage - we.length; p.wetage = we.filter(d => d > pause).length; p.pausiert = we.length - p.wetage;
-        const n = p.wetage + bisher.tage;
-        p.leer = !(p.werktage + n); // nur pausierte Tage: das Geld bleibt für die Zeit danach
-        p.satz = p.leer ? 0 : verteile(p.frei + bisher.betrag, [{ n: p.werktage, gewicht: 1, grenze: grenzeW }, { n, gewicht: wochenendfaktor, grenze: grenzeWe }]);
+        const we = weTage.filter(d => d < p.bis), bezahlt = we.filter(d => !ohne.has(d));
+        p.werktage = p.tage - we.length; p.wetage = bezahlt.length; p.pausiert = we.length - bezahlt.length; p.normal = p.werktage + p.pausiert;
+        if (fest) {
+          p.festgeld = bezahlt.reduce((s, d) => s + festAm(d), 0);
+          const rest = p.frei - p.festgeld;
+          p.satz = p.normal ? verteile(rest, [{ n: p.normal, gewicht: 1, grenze: grenzeW }]) : rest > -0.5 ? Infinity : -Infinity;
+        } else p.satz = verteile(p.frei + mehrGeld, [{ n: p.normal, gewicht: 1, grenze: grenzeW }, { n: p.wetage + mehrTage, gewicht: wochenendfaktor, grenze: grenzeWe }]);
       }
-      return massgeblich.filter(p => !p.leer).reduce((a, b) => (a && a.satz <= b.satz ? a : b), null);
+      return massgeblich.reduce((a, b) => (b.satz < a.satz ? b : a));
     }
 
-    // Reicht das Geld nicht für die Schwelle, setzt ein Wochenende nach dem anderen aus, das nächste zuerst.
-    // Ein begonnenes Wochenende wird als Ganzes beurteilt, sonst gäbe es am Sonntag Geld und am Samstag nicht.
-    let pause = '', gewaehlt = messe('');
-    const ohnePause = Math.max(0, gewaehlt.satz), ziel = Math.min(schwelle || 0, grenzeW) - 1e-6;
+    // Reicht das Geld nicht für die Schwelle (oder den Festbetrag selbst), setzt ein Wochenende nach dem anderen
+    // aus, das nächste zuerst, aber nur, wenn das den anderen Tagen hilft. Ein begonnenes Wochenende wird als
+    // Ganzes beurteilt, sonst gäbe es am Sonntag Wochenendgeld und am Samstag nicht.
+    let gewaehlt = messe(pausen);
+    let ohnePause = gewaehlt.satz;
+    const ziel = Math.min(Math.max(schwelle || 0, fest ? 1 : 0), grenzeW) - 1e-6;
     let reicht = ohnePause >= ziel;
-    if (ohnePause >= 1) {
-      const bisher = wochenendeBisher(tag);
-      if (reicht && bisher.tage) { reicht = messe('', bisher).satz >= ziel; gewaehlt = messe(''); }
-      const grenztag = massgeblich.at(-1).bis;
-      for (const d of reicht ? [] : weTage.filter(d => d < grenztag && (!istWe(plusTage(d, 1)) || plusTage(d, 1) >= grenztag))) {
-        pause = d; gewaehlt = messe(d);
-        if (reicht = !gewaehlt || gewaehlt.satz >= ziel) break;
+    if (reicht && ziel > 0 && !fest && bisher.tage) {
+      const ganzes = messe(pausen, bisher.tage, bisher.betrag).satz;
+      if (ganzes < ziel) { reicht = false; ohnePause = ganzes; }
+      gewaehlt = messe(pausen);
+    }
+    if (!reicht && (fest || ohnePause >= 1)) {
+      const grenztag = massgeblich.at(-1).bis, wochenenden = [];
+      for (const d of weTage) if (d < grenztag) wochenenden.at(-1)?.at(-1) === plusTage(d, -1) ? wochenenden.at(-1).push(d) : wochenenden.push([d]);
+      for (const w of wochenenden) {
+        const probe = new Set([...pausen, ...w]), vorher = gewaehlt.satz, neu = messe(probe);
+        if (neu.satz > vorher + 1e-9) { pausen = probe; gewaehlt = neu; if (reicht = neu.satz >= ziel) break; }
+        else gewaehlt = messe(pausen);
       }
     }
-    const satz = gewaehlt ? Math.max(0, gewaehlt.satz) : ohnePause, verteilt = summeTage(punkte[0], satz);
-    gewaehlt ||= punkte[0];
+    const satz = Number.isFinite(gewaehlt.satz) ? Math.max(0, gewaehlt.satz) : 0, verteilt = summeTage(punkte[0], satz);
     // Was über die Grenzen hinaus frei bleibt. Feste Ausgaben nach dem nächsten Eingang müssen gedeckt
     // bleiben, beim gleichmäßigen Verteilen auch die Tagesbudgets danach.
-    const reste = alle.map(p => ({ bis: p.bis, rest: p.frei - (glaetten ? summeTage(p, Math.max(0, p.satz)) : verteilt) }));
+    const reste = alle.map(p => ({ bis: p.bis, rest: p.frei - (glaetten ? summeTage(p, Math.max(0, Number.isFinite(p.satz) ? p.satz : 0)) : verteilt) }));
     const knappster = reste.reduce((a, b) => (b.rest < a.rest - 0.5 ? b : a)); // halber Cent: Rundungsrauschen
-    return { punkte, ohneEingang, naechster: punkte[0], gewaehlt, satz, verteilt, pause, ohnePause, reicht, weTage: weTage.filter(d => d < punkte[0].bis),
+    return { punkte, ohneEingang, naechster: punkte[0], gewaehlt, satz, verteilt, pausen, festAm, reicht, ohnePause: Number.isFinite(ohnePause) ? Math.max(0, ohnePause) : 0, weTage: weTage.filter(d => d < punkte[0].bis),
       ueber: begrenzt ? Math.max(0, Math.round(knappster.rest)) : 0, spaeterBis: begrenzt ? knappster.bis : gewaehlt.bis };
   }
 
@@ -400,7 +421,10 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
   const start = satzAb(heute, morgens);
   const tage = [];
   let basis = morgens, satz = start, jetzt = start, danach = null, engpass = null, leerAb = null;
-  const ausUeberschuss = Math.min(start.ueber, Math.max(0, alltagHeute - tagesgeld(start, heute))); // heute überzogen: zuerst von hier
+  // Heute überzogen: beim Festbetrag zuerst vom Rest des Wochenendes, dann vom frei verfügbaren Geld
+  const zuViel = Math.max(0, alltagHeute - tagesgeld(start, heute));
+  const vomWochenende = fest && zuViel && mitGeld(start, heute) ? wochenendeBisher(heute).noch.slice(1).filter(d => d < start.naechster.bis).reduce((s, d) => s + start.festAm(d), 0) : 0;
+  const ausUeberschuss = Math.min(start.ueber, Math.max(0, Math.round(zuViel - vomWochenende)));
   const ueberschuss = start.ueber - ausUeberschuss;
   for (let d = heute; d <= ende; d = plusTage(d, 1)) {
     const heutige = ev.filter(e => e.datum === d);
@@ -412,13 +436,13 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
         engpass = { ab: d, bis: satz.naechster.bis, ausPuffer: Math.min(fehlt, puffer), betrag: Math.max(0, fehlt - puffer) };
       }
     }
-    if (d === start.naechster.bis && !start.ohneEingang) danach = { ab: d, satzWerktag: Math.floor(proTag(satz.satz, false) + 1e-6),
-      ...(ueberschuss ? { ohneUeberschuss: Math.floor(proTag(satzAb(d, basis - ueberschuss).satz, false) + 1e-6) } : {}) };
+    if (d === start.naechster.bis && !start.ohneEingang) danach = { ab: d, satzWerktag: ganz(proTag(satz.satz, false)),
+      ...(ueberschuss ? { ohneUeberschuss: ganz(proTag(satzAb(d, basis - ueberschuss).satz, false)) } : {}) };
     const budget = tagesgeld(satz, d);
     const verbrauch = d === heute ? Math.max(budget, alltagHeute) : budget;
     basis += heutige.reduce((s, e) => s + e.betrag, 0) - verbrauch;
     alltag.set(d, verbrauch);
-    tage.push({ datum: d, wochenende: istWe(d), pausiert: istWe(d) && d <= satz.pause, budget, ereignisse: heutige, saldoAbend: basis,
+    tage.push({ datum: d, wochenende: istWe(d), pausiert: satz.pausen.has(d) && satz.satz >= 1, budget, ereignisse: heutige, saldoAbend: basis,
       vorEingang: d < start.naechster.bis, rest: d === heute ? budget - alltagHeute : budget });
     if (d === heute && alltagHeute > budget) { // überzogen: ab morgen neu verteilen
       satz = satzAb(plusTage(d, 1), basis);
@@ -435,8 +459,16 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
     } else wochenenden.push({ von: t.datum, bis: t.datum, budget: t.rest, saldoAbend: t.saldoAbend, tage: 1, pausiert: t.pausiert, laufend: t.datum === heute, vorEingang: t.vorEingang });
   }
 
+  // Was am Monatsende wirklich übrig ist: Abzüge zum Monatswechsel gehören dazu, auch wenn die Bank erst am
+  // nächsten Werktag bucht oder sie bis zum 3. fällig sind. Die zählen nur, wenn vorher kein neues Geld kommt.
+  const monatsenden = tage.filter(t => t.datum === monatsende(monatVon(t.datum))).map(t => {
+    const eingang = ev.find(e => e.art === 'ein' && e.datum > t.datum)?.datum || '9999', bis = imMonat(monatPlus(monatVon(t.datum), 1), 3);
+    const abzuege = ev.filter(e => e.datum > t.datum && (e.art === 'aus' || e.art === 'spar') && ((e.soll || e.datum) <= t.datum || ((e.soll || e.datum) <= bis && e.datum < eingang)));
+    return { monat: monatVon(t.datum), datum: t.datum, konto: t.saldoAbend, betrag: abzuege.reduce((s, e) => s + e.betrag, t.saldoAbend), abzuege };
+  });
+
   const n = start.naechster;
-  const pausiert = jetzt.weTage.filter(d => d <= jetzt.pause);
+  const pausiert = jetzt.satz >= 1 ? jetzt.weTage.filter(d => jetzt.pausen.has(d)) : [];
   const bisDahin = ev.filter(e => e.datum < n.bis);
   const summe = f => bisDahin.filter(f).reduce((s, e) => s + e.betrag, 0);
   const knapp = start.punkte.filter(p => p.frei < 0).sort((a, b) => a.frei - b.frei)[0];
@@ -451,16 +483,17 @@ export function lage(saetze, heute, ende = inDreiMonaten(heute)) {
     },
     rechnungBis: n.bis,
     heuteBudget: tage[0].budget, heuteAusgegeben: alltagHeute, heuteRest: tage[0].rest,
-    satzWerktag: Math.floor(proTag(start.satz, false) + 1e-6), satzWochenende: Math.floor(proTag(start.satz, true) + 1e-6),
-    tage, wochenenden, danach, glaetten,
+    satzWerktag: ganz(proTag(start.satz, false)), satzWochenende: ganz(proTag(start.satz, true)),
+    tage, wochenenden, monatsenden, danach, glaetten,
     engpass, leerAb,                 // erster Zeitraum, in dem Geld fehlt; Tag, ab dem ohne neuen Eingang nichts mehr da ist
     einkauf: einkaufswoche(o, heute),
     grenze: begrenzt ? { werktag: grenzeW, wochenende: grenzeWe } : null,
     ueberschuss, ausUeberschuss, schwelle,
-    // Wochenendgeld, das bis zum nächsten Eingang aussetzt, damit die Werktage ihre Schwelle erreichen
-    pause: pausiert.length ? { von: pausiert[0], bis: pausiert.at(-1), wieder: jetzt.weTage.find(d => d > jetzt.pause) || null, reicht: jetzt.reicht,
-      ohne: Math.floor(proTag(jetzt.ohnePause, false) + 1e-6), werktag: Math.floor(proTag(jetzt.satz, false) + 1e-6), wochenendtag: Math.floor(proTag(jetzt.satz, true) + 1e-6),
-      werktage: jetzt.naechster.werktage, abMorgen: jetzt !== start } : null, // abMorgen: heute überzogen, die Beträge gelten erst danach
+    festbetrag: fest ? { wochenende: wochenendfest, tag: ganz(fest) } : null,
+    // Wochenendgeld, das bis zum nächsten Eingang aussetzt, damit das Tagesbudget seine Schwelle erreicht
+    pause: pausiert.length ? { von: pausiert[0], bis: pausiert.at(-1), wieder: jetzt.weTage.find(d => d > pausiert.at(-1)) || null, reicht: jetzt.reicht,
+      ohne: ganz(proTag(jetzt.ohnePause, false)), werktag: ganz(proTag(jetzt.satz, false)), wochenendtag: ganz(proTag(jetzt.satz, true)),
+      abMorgen: jetzt !== start } : null, // abMorgen: heute überzogen, die Beträge gelten erst danach
     fehlbetrag: knapp ? { betrag: -knapp.frei, bis: knapp.bis, spaeter: knapp !== n } : null,
     rechnung: {
       verfuegbar: saldo, heuteZurueck: alltagHeute,

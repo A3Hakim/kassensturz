@@ -333,17 +333,20 @@ export function budget(z) {
   const e = z.lage.o.einst;
   return {
     titel: 'Tages- und Wochenendbudget',
-    inhalt: html`<div class="zwei">${feld('Höchstens pro Werktag', geldfeld('hoechstW', e.hoechst?.werktag, '', 'ohne Grenze'))}${feld('Höchstens pro Wochenendtag', geldfeld('hoechstWe', e.hoechst?.wochenende, '', 'wie Werktag'))}</div>
+    inhalt: html`<div class="zwei">${feld('Höchstens pro Werktag', geldfeld('hoechstW', e.hoechst?.werktag, '', 'ohne Grenze'))}${feld('Höchstens pro Wochenendtag', geldfeld('hoechstWe', e.hoechst?.wochenende, '', 'wie Werktag'), '', wenn('faktor=1|1.5|2|2.5|3|4'))}</div>
       <p class="leise klein" id="vorschau" style="margin-top:.4rem" aria-live="polite"></p>
-      ${feld('Wochenendgeld pausieren unter', geldfeld('schwelle', e.schwelle, '', 'nie pausieren'), 'Liegt das Budget pro Werktag darunter, bekommt das nächste Wochenende nichts. Reicht das nicht, setzt auch das Wochenende danach aus, bis das Tagesbudget wieder stimmt.')}
-      ${feld('Sicherheitspuffer', geldfeld('puffer', e.puffer), 'Bleibt immer übrig.')}
+      ${feld('Wochenendgeld pausieren unter', geldfeld('schwelle', e.schwelle, '', 'nie pausieren'), 'Liegt das Budget pro Werktag darunter, fällt das Wochenendgeld am nächsten Wochenende aus: Diese Tage bekommen dann ein normales Tagesbudget. Reicht das nicht, setzt auch das Wochenende danach aus.')}
       ${gruppe('Das ist Wochenende', html`<div class="wahl reihe">${[[5, 'Freitag'], [6, 'Samstag'], [0, 'Sonntag']].map(([w, t]) => html`<label><input type="checkbox" name="tage" value="${w}" ${e.wochenendtage.includes(w) ? 'checked' : ''}><span>${t}</span></label>`)}</div>`)}
-      ${feld('Ein Wochenendtag bekommt', wahl('faktor', [[1, 'so viel wie ein Werktag'], ...[1.5, 2, 2.5, 3, 4].map(n => [n, `${String(n).replace('.', ',')}-mal so viel wie ein Werktag`])], e.wochenendfaktor))}
+      ${feld('Wochenendgeld', wahl('faktor', [[1, 'pro Tag so viel wie ein Werktag'], ...[1.5, 2, 2.5, 3, 4].map(n => [n, `pro Tag ${String(n).replace('.', ',')}-mal so viel wie ein Werktag`]), ['fest', 'fester Betrag pro Wochenende']], e.wochenendfest ? 'fest' : e.wochenendfaktor))}
+      <div ${wenn('faktor=fest')}>${feld('Festbetrag pro Wochenende', geldfeld('fest', e.wochenendfest), 'Was am ersten Tag übrig bleibt, gibt es am nächsten dazu.')}<p class="leise klein" id="festtext" style="margin-top:.4rem" aria-live="polite"></p></div>
+      ${feld('Sicherheitspuffer', geldfeld('puffer', e.puffer), 'Bleibt immer übrig.')}
       <label class="haken"><input type="checkbox" name="glaetten" ${e.glaetten ? 'checked' : ''}><span>Gleichmäßig verteilen<small class="leise klein" style="display:block">Ist der nächste Eingang klein, bleibt schon vorher Geld für die Zeit danach übrig. Ohne Haken wird alles bis zum nächsten Eingang verteilt.</small></span></label>`,
     beiEingabe(form) {
-      const w = leseGeld(form.hoechstW.value) || 0, we = leseGeld(form.hoechstWe.value) || 0, f = +form.faktor.value;
-      form.hoechstWe.placeholder = w ? geldFeld(w * f) : 'ohne Grenze';
-      form.querySelector('#vorschau').textContent = w || we
+      const w = leseGeld(form.hoechstW.value) || 0, fest = form.faktor.value === 'fest', we = fest ? 0 : leseGeld(form.hoechstWe.value) || 0, f = +form.faktor.value;
+      const tage = form.querySelectorAll('[name=tage]:checked').length, betrag = leseGeld(form.fest.value) || 0;
+      form.querySelector('#festtext').textContent = fest && betrag > 0 && tage ? `Das sind ${geld(Math.floor(betrag / tage))} pro Tag. Reicht das Geld dafür nicht, fällt das Wochenendgeld aus.` : '';
+      form.hoechstWe.placeholder = w && !fest ? geldFeld(w * f) : 'ohne Grenze';
+      form.querySelector('#vorschau').textContent = fest ? (w ? `Höchstens ${geld(w)} an Werktagen. Was darüber hinaus übrig ist, bleibt zur freien Verfügung.` : 'Alles Geld neben dem Festbetrag wird auf die Werktage verteilt.') : w || we
         ? `Höchstens ${w ? `${geld(w)} an Werktagen und ` : ''}${geld(we || w * f)} an Wochenendtagen. ${w ? 'Was darüber hinaus übrig ist, bleibt zur freien Verfügung.' : 'Was dort übrig bleibt, bekommen die Werktage.'}`
         : 'Ohne Grenze wird alles Geld auf die Tage verteilt.';
     },
@@ -351,7 +354,9 @@ export function budget(z) {
       const werktag = geldAus(fd, 'hoechstW', { leer: true, null: true }), wochenende = geldAus(fd, 'hoechstWe', { leer: true, null: true });
       const schwelle = geldAus(fd, 'schwelle', { leer: true, null: true });
       if (werktag && schwelle > werktag) throw new Eingabefehler(`Mehr als ${geld(werktag)} pro Werktag lässt deine Obergrenze nicht zu. Wähle einen kleineren Betrag.`, 'schwelle');
-      return { saetze: [['hoechst', werktag || wochenende ? { werktag, wochenende } : null], ['schwelle', schwelle], ['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', fd.getAll('tage').map(Number)], ['wochenendfaktor', +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
+      const fest = fd.get('faktor') === 'fest', tage = fd.getAll('tage').map(Number);
+      if (fest && !tage.length) throw new Eingabefehler('Wähle mindestens einen Tag als Wochenende.', 'tage');
+      return { saetze: [['hoechst', werktag || wochenende ? { werktag, wochenende } : null], ['schwelle', schwelle], ['wochenendfest', fest ? geldAus(fd, 'fest') : 0], ['puffer', geldAus(fd, 'puffer', { leer: true, null: true })], ['wochenendtage', tage], ['wochenendfaktor', fest ? e.wochenendfaktor : +fd.get('faktor')], ['glaetten', fd.has('glaetten')]]
         .filter(([k, w]) => JSON.stringify(e[k]) !== JSON.stringify(w)).map(([k, wert]) => ({ id: `e:${k}`, t: 'e', wert })), meldung: 'Gespeichert' };
     },
   };

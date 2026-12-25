@@ -12,11 +12,11 @@ const HEUTE = '2026-12-25';
 const grund = (betrag = 50000) => [einst('start', { betrag, datum: HEUTE }), einst('wochenendfaktor', 1)];
 const semester = betrag => regel('Semesterbeitrag', 'aus', betrag, 15, { intervall: 6, startMonat: '2027-02' });
 
-test('Die Vorschau reicht genau drei Monate, auch über kurze Monate', () => {
-  assert.equal(K.inDreiMonaten(HEUTE), '2027-03-25');
-  assert.equal(K.inDreiMonaten('2026-11-30'), '2027-02-28');
+test('Die Vorschau reicht drei Monate und dann bis zum Monatsende, auch über kurze Monate', () => {
+  assert.equal(K.vorschauEnde(HEUTE), '2027-03-31');
+  assert.equal(K.vorschauEnde('2026-11-30'), '2027-02-28');
   const { tage } = K.lage(grund(), HEUTE);
-  assert.deepEqual([tage[0].datum, tage.at(-1).datum, tage.length], [HEUTE, '2027-03-25', 91]);
+  assert.deepEqual([tage[0].datum, tage.at(-1).datum, tage.length], [HEUTE, '2027-03-31', 97]);
 });
 
 test('Von Hand nachgerechnet: drei Monate mit Miete und Semesterbeitrag', () => {
@@ -49,6 +49,22 @@ test('Ohne weiteren Eingang endet das Budget, statt Geld zu verplanen, das es ni
   assert.equal(l.leerAb, '2027-02-09');
   assert.ok(l.tage.every(t => t.saldoAbend >= 0));
   assert.equal(K.lage([...grund(30000), einst('hoechst', { werktag: 200, wochenende: 0 })], HEUTE).leerAb, null); // Überschuss reicht weiter
+});
+
+test('Stand am Monatsende: Abzüge zum Monatswechsel sind dabei, auch wenn die Bank später bucht', () => {
+  // 31.1. und 28.2.2027 sind Sonntage: Die Miete geht erst am Montag ab, das Gehalt kommt schon am Freitag davor
+  const s = [...grund(80000), regel('Gehalt', 'ein', 90000, 31, { auto: true, wochenende: 'vorher' }), regel('Miete', 'aus', 40000, 31, { wochenende: 'nachher' }), regel('Strom', 'aus', 6000, 1, { wochenende: 'nachher' }), regel('Handy', 'aus', 1000, 4)];
+  const { monatsenden, tage } = K.lage(s, HEUTE), namen = e => e.abzuege.map(a => a.name).sort().join();
+  assert.deepEqual(monatsenden.map(e => e.datum), ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.deepEqual(monatsenden.map(namen), ['Strom', 'Miete,Strom', 'Miete,Strom', 'Strom']); // Handy am 4. gehört nicht mehr zum Monatswechsel
+  assert.deepEqual(monatsenden.map(e => e.konto - e.betrag), [6000, 46000, 46000, 6000]);
+  for (const e of monatsenden) assert.equal(e.konto, tage.find(t => t.datum === e.datum).saldoAbend);
+  // Kommt das neue Gehalt am 1., bezahlt es die Abzüge vom 1. selbst. Die Miete vom 31. gehört trotzdem noch zum alten Monat.
+  const erster = K.lage([...grund(200000), regel('Gehalt', 'ein', 90000, 1, { auto: true }), regel('Miete', 'aus', 40000, 31, { wochenende: 'nachher' }), regel('Strom', 'aus', 6000, 1, { wochenende: 'nachher' })], HEUTE);
+  assert.deepEqual(erster.monatsenden.map(namen), ['', 'Miete', 'Miete', '']);
+  // Sparraten zum Monatsanfang zählen mit, das Einkaufsbudget der neuen Woche nicht
+  const spar = K.lage([...s, satz({ id: 'rate', t: 'p', name: 'rate', modus: 'rate', rate: 5000, tag: 1, ab: HEUTE }), einst('einkauf', { betrag: 3000, ab: '2026-12-21' })], HEUTE);
+  assert.equal(namen(spar.monatsenden[1]), 'Miete,Strom,rate');
 });
 
 test('Heute hängt nicht davon ab, wie weit die Vorschau reicht', () => {
@@ -91,5 +107,5 @@ test('Die Vorschau tritt ein: drei Monate Tag für Tag durchgespielt', () => {
       tage++;
     }
   }
-  assert.equal(tage, 12 * 91);
+  assert.equal(tage, 12 * 97);
 });

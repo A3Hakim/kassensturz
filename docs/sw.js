@@ -1,6 +1,6 @@
 // Hält die App vollständig auf dem Gerät vor, damit sie ohne Netz startet.
 // VERSION und DATEIEN schreibt tools/version.js.
-const VERSION = '335b0389c9a2';
+const VERSION = 'e2373cf37217';
 const DATEIEN = [
   './',
   'css/app.css',
